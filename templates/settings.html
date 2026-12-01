@@ -28,6 +28,7 @@
     .settings-footer { text-align: center; font-size: 0.78rem; margin: 0.25rem 0 0; }
     .settings-footer a { color: var(--text-dim); text-decoration: underline; }
     .settings-footer a:hover { color: var(--accent); }
+    .settings-version { color: var(--text-dim); white-space: nowrap; }
 
     .form-field { display: flex; flex-direction: column; gap: 0.3rem; }
     .form-field label { font-size: 0.82rem; color: var(--text-dim); }
@@ -1118,7 +1119,8 @@
         </div>
     </div>
 
-    <p class="settings-footer"><a href="{{ url_for('main.terms') }}">Terms of Service</a></p>
+    <p class="settings-footer"><a href="{{ url_for('main.terms') }}">Terms of Service</a>
+        <span class="settings-version">&middot; {{ app_version }}</span></p>
 
 </div>
 

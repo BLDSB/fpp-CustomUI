@@ -128,6 +128,39 @@ sudo bash fpp_install.sh
 
 ---
 
+## Versions and upgrade testing
+
+The bottom of the Settings page shows the build, for example
+`Version 1.1.0 (ce8100a)`: the release number from the `VERSION` file, then the
+git commit.
+
+**Releasing:** raise the number in `VERSION` in the pull request, then tag the
+merged commit on `main` (`git tag v1.1.0 <commit>`, `git push origin v1.1.0`).
+`v1.0.0` is the last build without a version on its Settings page.
+
+**Loading an old release on a test controller.** Uninstall the plugin in FPP
+first, so no newer database or settings are left behind. Uninstalling also ends
+the remote access tunnel, and the new install has a new master PIN. Then, over
+SSH as `fpp`:
+
+```bash
+cd /home/fpp/media/plugins
+git clone https://github.com/BLDSB/fpp-CustomUI.git fpp-CustomUI
+cd fpp-CustomUI
+git reset --hard v1.0.0
+sudo bash fpp_install.sh
+```
+
+Use `git reset`, not `git checkout <tag>`: the controller has to stay on `main`
+or the later `git pull` fails.
+
+**Testing the upgrade.** On the old release, set up scenes, zone names,
+schedules, saved colors and a logo, and download a backup. Upgrade from FPP →
+Content → Plugins → Check for Updates. Then confirm the new version on the
+Settings page, that the data is still there, and that a scheduled show runs.
+
+---
+
 ## Troubleshooting
 
 **View logs:**
