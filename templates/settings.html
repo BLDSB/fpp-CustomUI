@@ -1056,6 +1056,25 @@
     <!-- Master PIN (only visible when logged in via master PIN) -->
     {% if session.get('is_master') %}
     <div class="settings-card">
+        <h2>Custom Menu</h2>
+        <p class="hint" style="font-size:0.78rem;color:var(--text-dim);line-height:1.5;margin:0">
+            Untick an item to hide it from the Custom menu and the home page for every login.
+            Hiding Color also removes Scenes, and hiding Effects removes saved effects,
+            from Controls and the playlist builder.
+            Anything already scheduled or in a playlist still runs.
+        </p>
+        {% for item, label in [('color', 'Color'), ('effects', 'Effects'), ('playlists', 'Playlists')] %}
+        <label class="zone-toggle">
+            <input type="checkbox" id="s-menu-{{ item }}" {{ '' if settings.get('hide_' ~ item) == '1' else 'checked' }}>
+            Show {{ label }}
+        </label>
+        {% endfor %}
+        <div>
+            <button id="btn-set-menu" class="btn-save">Save Menu</button>
+        </div>
+    </div>
+
+    <div class="settings-card">
         <h2>Master PIN</h2>
 
         <div class="form-field">
@@ -1992,6 +2011,27 @@
         } catch (err) {
             showToast('Error: ' + err.message, 'error');
             resetTermsBtn.disabled = false;
+        }
+    });
+
+    const menuBtn = document.getElementById('btn-set-menu');
+    if (menuBtn) menuBtn.addEventListener('click', async () => {
+        menuBtn.disabled = true;
+        const shown = item => document.getElementById('s-menu-' + item).checked;
+        try {
+            const res = await fetch((window.APP_ROOT||'') + '/api/set-menu', {
+                method:  'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body:    JSON.stringify({
+                    color: shown('color'), effects: shown('effects'), playlists: shown('playlists'),
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Failed to save the menu.');
+            window.location.reload();   // the nav bar is rendered server-side
+        } catch (err) {
+            showToast('Error: ' + err.message, 'error');
+            menuBtn.disabled = false;
         }
     });
 

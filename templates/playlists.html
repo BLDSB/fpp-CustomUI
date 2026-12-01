@@ -260,7 +260,9 @@
 {% block content %}
 <div class="page-heading">
     <h1><em>Playlists</em></h1>
-    <p class="sub">Build a show from your saved scenes, effects and sequences.</p>
+    {% set sources = (['scenes'] if site_settings.get('hide_color') != '1' else [])
+                   + (['effects'] if site_settings.get('hide_effects') != '1' else []) %}
+    <p class="sub">Build a show from your saved {{ sources | join(', ') ~ ' and ' if sources }}sequences.</p>
 </div>
 
 <div class="pl-layout">
@@ -298,9 +300,12 @@
 
         <div class="palette">
             <div class="palette-tabs">
-                <button class="palette-tab active" data-tab="scene">Scenes</button>
-                <button class="palette-tab" data-tab="effect">Effects</button>
-                <button class="palette-tab" data-tab="sequence">Sequences</button>
+                {% set show_scenes = site_settings.get('hide_color') != '1' %}
+                {% set show_effects = site_settings.get('hide_effects') != '1' %}
+                {% set first_tab = 'scene' if show_scenes else ('effect' if show_effects else 'sequence') %}
+                {% if show_scenes %}<button class="palette-tab active" data-tab="scene">Scenes</button>{% endif %}
+                {% if show_effects %}<button class="palette-tab{{ ' active' if first_tab == 'effect' }}" data-tab="effect">Effects</button>{% endif %}
+                <button class="palette-tab{{ ' active' if first_tab == 'sequence' }}" data-tab="sequence">Sequences</button>
                 <button class="palette-tab" data-tab="pause">Pause</button>
             </div>
             <div class="palette-items" id="palette-items"></div>
@@ -358,7 +363,7 @@
     let items = [];
 
     let scenes = [], presets = [], sequences = [];
-    let activeTab = 'scene';
+    let activeTab = document.querySelector('.palette-tab.active').dataset.tab;
 
     const BADGE = { scene: 'Scene', effect: 'Effect', sequence: 'Sequence', pause: 'Pause' };
     const DEFAULT_DURATION = { scene: 30, effect: 60, pause: 5 };

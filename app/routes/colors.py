@@ -8,6 +8,7 @@ from app import db
 from app.auth_utils import login_required
 from app.fpp_api import ensure_models_active, fpp_url, hex_to_rgb
 from app import white_layer
+from app.menu import hidden_when_off
 from app.models import (
     OVERLAY_MODELS, ColorButton, SavedColor, Scene, SceneZone, all_is_virtual,
     all_overlay_models, clamp_white, expand_overlay_models,
@@ -54,6 +55,7 @@ def _white_field(data):
 
 @colors_bp.get("/colors")
 @login_required
+@hidden_when_off("color")
 def colors_page():
     return render_template("colors.html", zones=selectable_zones())
 

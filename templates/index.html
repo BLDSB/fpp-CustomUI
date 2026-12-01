@@ -654,9 +654,15 @@
             html += `<div class="pl-group" data-group="other"><div class="pl-group-grid">${
                 other.map(e => cardHtml(e.name, e.label)).join('')}</div></div>`;
         }
-        html += groupHtml('scenes', 'Scenes', scenes, isCollapsed('scenes', scenes.length));
-        html += groupHtml('effects', 'Effects', effects, isCollapsed('effects', effects.length));
-        grid.innerHTML = html;
+        // Hidden from Settings -> Custom Menu (Color covers scenes). Still sorted
+        // above, so they do not reappear among the other playlists.
+        if ({{ (site_settings.get('hide_color') != '1') | tojson }}) {
+            html += groupHtml('scenes', 'Scenes', scenes, isCollapsed('scenes', scenes.length));
+        }
+        if ({{ (site_settings.get('hide_effects') != '1') | tojson }}) {
+            html += groupHtml('effects', 'Effects', effects, isCollapsed('effects', effects.length));
+        }
+        grid.innerHTML = html || '<p class="empty-state">No playlists found on the controller.</p>';
     }
 
     // On document rather than the playlist grid: the Sequences group sits
