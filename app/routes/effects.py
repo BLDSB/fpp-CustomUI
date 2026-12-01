@@ -9,6 +9,7 @@ from app import db, white_layer
 from app.auth_utils import internal_token_error, login_required
 from app.fpp_api import ensure_models_active, fpp_error_text, fpp_url, playlist_url
 from app.fpp_playlist import build_playlist_def, effect_entries
+from app.menu import hidden_when_off
 from app.models import AppSetting, EffectPreset, expand_overlay_models
 from app.routes.settings import selectable_zones
 from app.validation import json_object, page_args
@@ -196,6 +197,7 @@ def _delete_effect_playlist(preset):
 
 @effects_bp.get("/effects")
 @login_required
+@hidden_when_off("effects")
 def effects_page():
     # One source of truth for the gain scale: the page's slider and the startup
     # preset lift have to agree on what 100% means.

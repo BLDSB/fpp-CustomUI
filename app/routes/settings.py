@@ -7,9 +7,10 @@ import subprocess
 import threading
 import time
 
-from flask import Blueprint, Response, current_app, jsonify, render_template, request, url_for
+from flask import Blueprint, Response, current_app, jsonify, render_template, request, session, url_for
 
 from app import db
+from app import menu
 from app import uploads
 from app.auth_utils import login_required
 from app.models import (
@@ -41,6 +42,9 @@ _ALLOWED_KEYS = {
     "upcoming_enabled", "upcoming_lead_days", "upcoming_send_hour",
     "upcoming_gap_days", "upcoming_empty_warn_days",
 }
+# Master-only, so deliberately not in _ALLOWED_KEYS (POST /api/settings would let
+# any login change them). Restores still carry them over.
+_MENU_KEYS = {menu.setting_key(item) for item in menu.ITEMS}
 # key -> (low, high, label) for the reminder numbers the monitor thread reads.
 _UPCOMING_RANGES = {
     "upcoming_lead_days":       (1, 14,  "Reminder lead time (days)"),
@@ -148,6 +152,28 @@ def save_settings():
         else:
             setting.value = value
 
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
+@settings_bp.post("/api/set-menu")
+@login_required
+def set_menu():
+    """Show or hide the Custom menu items. Body: {"color": bool, ...}; true = shown."""
+    if not session.get("is_master"):
+        return jsonify({"error": "Master PIN required."}), 403
+    data = json_object()
+    items = {item: data[item] for item in menu.ITEMS if item in data}
+    if not all(isinstance(shown, bool) for shown in items.values()):
+        return jsonify({"error": "Each menu item must be true or false."}), 400
+    for item, shown in items.items():
+        key = menu.setting_key(item)
+        value = "0" if shown else "1"
+        setting = db.session.get(AppSetting, key)
+        if setting is None:
+            db.session.add(AppSetting(key=key, value=value))
+        else:
+            setting.value = value
     db.session.commit()
     return jsonify({"ok": True})
 
@@ -832,7 +858,7 @@ def download_backup():
 def _restore_settings(data):
     """Merge saved settings: update existing keys, add new ones."""
     for key, value in (data.get("settings") or {}).items():
-        if key not in _ALLOWED_KEYS:
+        if key not in _ALLOWED_KEYS | _MENU_KEYS:
             continue
         if value is not None:
             value = str(value)

@@ -24,6 +24,7 @@ from app.fpp_playlist import (
     scene_entries,
     sequence_entry,
 )
+from app.menu import hidden_when_off
 from app.models import CustomPlaylist, CustomPlaylistItem, EffectPreset, Scene, ref_name_lookups
 from app.validation import json_object, page_args, str_field
 
@@ -180,6 +181,7 @@ def _parse_items(raw):
 
 @custom_playlists_bp.get("/playlists")
 @login_required
+@hidden_when_off("playlists")
 def playlists_page():
     return render_template("playlists.html")
 
