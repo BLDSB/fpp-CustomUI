@@ -12,6 +12,7 @@ from flask import Blueprint, Response, current_app, jsonify, render_template, re
 from app import db
 from app import menu
 from app import uploads
+from app import version
 from app.auth_utils import login_required
 from app.models import (
     MAX_ZONES, OVERLAY_MODELS, AppSetting, ColorButton, CustomPlaylist, CustomPlaylistItem,
@@ -78,6 +79,7 @@ def settings_page():
     return render_template(
         "settings.html", settings=settings, zones=zones, layouts=layouts,
         ui_path=ui_path_mod.current_path(),
+        app_version=version.label(),
         reserved_paths=sorted(ui_path_mod.RESERVED_PATHS),
     )
 
