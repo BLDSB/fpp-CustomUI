@@ -25,6 +25,58 @@
         border-bottom: 1px solid var(--border-dim);
     }
 
+    /* Collapsible groups. The cards inside sit flat, separated by rules. */
+    .settings-group {
+        background: var(--surface);
+        border: 1px solid var(--border-dim);
+        border-radius: var(--radius);
+        backdrop-filter: var(--blur);
+        -webkit-backdrop-filter: var(--blur);
+    }
+    .settings-group > summary {
+        list-style: none;
+        cursor: pointer;
+        user-select: none;
+        display: grid;
+        grid-template-columns: 1fr auto;
+        column-gap: 1rem;
+        align-items: center;
+        padding: 1rem 1.5rem;
+        border-radius: var(--radius);
+    }
+    .settings-group > summary::-webkit-details-marker { display: none; }
+    .settings-group > summary::after {
+        content: "";
+        grid-column: 2;
+        grid-row: 1 / span 2;
+        width: 0.55rem;
+        height: 0.55rem;
+        border-right: 2px solid var(--text-dim);
+        border-bottom: 2px solid var(--text-dim);
+        transform: rotate(45deg);
+        transition: transform 0.15s;
+    }
+    .settings-group[open] > summary::after { transform: rotate(-135deg); }
+    .settings-group > summary:hover .settings-group-title { color: var(--accent); }
+    .settings-group > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .settings-group-title { grid-column: 1; font-size: 1rem; font-weight: 600; color: var(--text); }
+    .settings-group-sub { grid-column: 1; font-size: 0.74rem; color: var(--text-dim); line-height: 1.4; }
+    .settings-group-body {
+        display: flex;
+        flex-direction: column;
+        gap: 1.25rem;
+        padding: 0 1.5rem 1.5rem;
+    }
+    .settings-group-body > .settings-card {
+        background: none;
+        border: none;
+        border-top: 1px solid var(--border-dim);
+        border-radius: 0;
+        padding: 1.25rem 0 0;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
     .settings-footer { text-align: center; font-size: 0.78rem; margin: 0.25rem 0 0; }
     .settings-footer a { color: var(--text-dim); text-decoration: underline; }
     .settings-footer a:hover { color: var(--accent); }
@@ -332,6 +384,13 @@
 
 <div class="settings-wrap">
 
+    <details class="settings-group" id="group-appearance">
+        <summary>
+            <span class="settings-group-title">Appearance</span>
+            <span class="settings-group-sub">Branding, colors, background, web address{% if session.get('is_master') %}, custom menu{% endif %}</span>
+        </summary>
+        <div class="settings-group-body">
+
     <!-- Branding -->
     <div class="settings-card">
         <h2>Branding</h2>
@@ -355,100 +414,6 @@
             <img id="logo-preview" src="{{ (settings.get('logo_url') or '') | e }}"
                  alt="Logo preview" class="preview-img"
                  style="{{ '' if settings.get('logo_url') else 'display:none' }}">
-        </div>
-    </div>
-
-    <!-- Web Address -->
-    <div class="settings-card">
-        <h2>Web Address</h2>
-
-        <div class="form-field">
-            <label for="s-ui-path">URL Path</label>
-            <input type="text" id="s-ui-path" maxlength="32"
-                   autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
-                   value="{{ ui_path }}" placeholder="CustomUI">
-            <span class="hint" id="ui-path-hint"></span>
-            <span class="hint">
-                Changing this takes effect immediately and the old address stops working —
-                update any bookmarks, saved shortcuts, or kiosk start pages.
-            </span>
-        </div>
-
-        <div>
-            <button id="btn-save-ui-path" class="btn-save">Change Address</button>
-        </div>
-    </div>
-
-    <!-- Remote Access -->
-    <div class="settings-card" id="remote-card" style="display:none">
-        <h2>Remote Access</h2>
-        <div class="hint" id="remote-state">Checking&hellip;</div>
-
-        <div id="remote-join" style="display:none">
-            <div class="form-field">
-                <label for="s-remote-code">Enrolment code</label>
-                <input type="text" id="s-remote-code" maxlength="80"
-                       autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
-                       placeholder="Paste the code from the BLD portal">
-                <span class="hint">
-                    Your administrator creates this under Manage sites &rarr; Enrol device.
-                    It works once and expires after 24 hours.
-                </span>
-            </div>
-            <div>
-                <button id="btn-remote-join" class="btn-save">Enable Remote Access</button>
-            </div>
-        </div>
-
-        <div id="remote-leave" style="display:none">
-            <div class="form-field">
-                <label>Remote address</label>
-                <div id="remote-address"></div>
-            </div>
-            <div>
-                <button id="btn-remote-leave" class="btn-save">Disconnect</button>
-            </div>
-            <span class="hint">
-                Disconnecting stops remote access from this controller. To remove the site
-                from the portal as well, ask your administrator to revoke it there.
-            </span>
-            <div class="form-field" id="remote-options" style="margin-top:14px">
-                <label><input type="checkbox" id="opt-maintenance"> Allow BLD to run maintenance actions</label>
-                <span class="hint">Restart the control panel or show player, reboot, update the software, clear stuck lights, or restore a backup you sent. BLD queues these in the portal; this controller collects them. Every one is recorded in the Activity log below.</span>
-                <label style="margin-top:8px"><input type="checkbox" id="opt-backup"> Send a settings backup to BLD every night</label>
-                <span class="hint">Your settings, scenes, playlists and branding (not sequences or music), kept encrypted at BLD so a replacement controller can be set up quickly. It contains your PIN hashes. <span id="opt-backup-at"></span></span>
-            </div>
-        </div>
-    </div>
-
-    <!-- Data usage -->
-    <div class="settings-card" id="usage-card">
-        <h2>Data Usage</h2>
-        <div class="hint" id="usage-state">Checking&hellip;</div>
-        <table id="usage-table" style="display:none; margin-top:10px; border-collapse:collapse; width:100%">
-            <thead>
-                <tr style="text-align:left">
-                    <th style="padding:4px 8px 4px 0"></th>
-                    <th style="padding:4px 8px">Total</th>
-                    <th style="padding:4px 8px">Down</th>
-                    <th style="padding:4px 8px">Up</th>
-                    <th style="padding:4px 0 4px 8px">Via BLD tunnel</th>
-                </tr>
-            </thead>
-            <tbody id="usage-rows"></tbody>
-        </table>
-        <div id="usage-bars" style="display:none; margin-top:14px">
-            <label>Last 14 days</label>
-            <div id="usage-chart" style="display:flex; align-items:flex-end; gap:3px; height:56px; margin-top:6px"></div>
-        </div>
-        <span class="hint" id="usage-note" style="display:none">
-            Counts this controller's own traffic on <span id="usage-iface"></span> since data
-            usage was first recorded, so it includes everything the controller does, not just the
-            portal. Other devices on the same hotspot are not included and your carrier's own figure
-            is the one that counts.
-        </span>
-        <div style="margin-top:10px">
-            <button id="btn-usage-reset" class="btn-save" style="display:none">Reset totals</button>
         </div>
     </div>
 
@@ -529,50 +494,390 @@
         <button id="btn-save" class="btn-save">Save Settings</button>
     </div>
 
-    <!-- Backup & Restore -->
+    <!-- Web Address -->
     <div class="settings-card">
-        <h2>Backup &amp; Restore</h2>
-        <p style="font-size:0.82rem;color:var(--text-dim);margin:0">
-            A full backup holds everything needed to rebuild this controller — this UI's scenes,
-            colors and playlists, the controller's own settings, outputs, models and schedule, and the
-            sequence and audio files. Restore it onto a fresh controller and the show comes back.
-        </p>
+        <h2>Web Address</h2>
 
-        <div id="backup-sections" style="margin-top:0.5rem">
-            <p style="font-size:0.8rem;color:var(--text-dim);margin:0">Checking what is on this controller…</p>
+        <div class="form-field">
+            <label for="s-ui-path">URL Path</label>
+            <input type="text" id="s-ui-path" maxlength="32"
+                   autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+                   value="{{ ui_path }}" placeholder="CustomUI">
+            <span class="hint" id="ui-path-hint"></span>
+            <span class="hint">
+                Changing this takes effect immediately and the old address stops working —
+                update any bookmarks, saved shortcuts, or kiosk start pages.
+            </span>
         </div>
 
-        <p id="backup-total" style="font-size:0.82rem;color:var(--text);margin:0.15rem 0 0;display:none"></p>
+        <div>
+            <button id="btn-save-ui-path" class="btn-save">Change Address</button>
+        </div>
+    </div>
 
-        <p style="font-size:0.78rem;color:var(--text-dim);margin:0">
-            The backup file also contains this UI's login PIN and internal token — keep it somewhere safe.
+    {% if session.get('is_master') %}
+    <div class="settings-card">
+        <h2>Custom Menu</h2>
+        <p class="hint" style="font-size:0.78rem;color:var(--text-dim);line-height:1.5;margin:0">
+            Untick an item to hide it from the Custom menu and the home page for every login.
+            Hiding Color also removes Scenes, and hiding Effects removes saved effects,
+            from Controls and the playlist builder.
+            Anything already scheduled or in a playlist still runs.
         </p>
+        {% for item, label in [('color', 'Color'), ('effects', 'Effects'), ('playlists', 'Playlists')] %}
+        <label class="zone-toggle">
+            <input type="checkbox" id="s-menu-{{ item }}" {{ '' if settings.get('hide_' ~ item) == '1' else 'checked' }}>
+            Show {{ label }}
+        </label>
+        {% endfor %}
+        <div>
+            <button id="btn-set-menu" class="btn-save">Save Menu</button>
+        </div>
+    </div>
+    {% endif %}
 
-        <div style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-top:0.25rem">
-            <button type="button" class="btn-save" id="btn-backup">Download Full Backup</button>
-            <button type="button" class="btn-save" id="btn-restore"
-                    style="background:transparent;border:1px solid var(--accent);color:var(--accent)">
-                Restore from Backup…
+        </div>
+    </details>
+
+    <details class="settings-group" id="group-lighting">
+        <summary>
+            <span class="settings-group-title">Lighting Hardware</span>
+            <span class="settings-group-sub">Color zones, pixel controllers</span>
+        </summary>
+        <div class="settings-group-body">
+
+    <!-- Zones -->
+    <div class="settings-card">
+        <h2>Color Zones</h2>
+        <p style="font-size:0.82rem;color:var(--text-dim);margin:0">
+            Rename zones or hide unused ones. These names appear on the Colors and Effects pages.
+            <em>All</em> always covers the whole display — a site that needs only one zone
+            can hide Zone 1–15 and use it alone.
+            Zone names here are display-only — the Pixel Overlay Model names
+            (<em>All</em>, <em>Zone 1</em>…<em>Zone 15</em>) must match what's configured on the controller.
+        </p>
+        <p style="font-size:0.82rem;color:var(--text-dim);margin:0">
+            Import a layout from xLights to give each zone its real matrix shape, so
+            overlay effects render across the model instead of along a single line.
+        </p>
+        <div id="zones-list" style="display:flex;flex-direction:column;gap:0.6rem;margin-top:0.25rem"></div>
+        <div style="display:flex;gap:0.65rem;flex-wrap:wrap;align-items:center">
+            <button id="btn-save-zones" class="btn-save">Save Zones</button>
+            <button id="btn-import-layout" type="button" class="btn-save"
+                    style="background:transparent;border:1px solid var(--border-dim);color:var(--text-dim)">
+                Import Layout
+            </button>
+            <button id="btn-clear-layout" type="button" class="btn-save"
+                    style="background:transparent;border:1px solid var(--border-dim);color:var(--text-dim)">
+                Clear Layout
+            </button>
+            <button id="btn-create-overlay-models" type="button" class="btn-save"
+                    style="background:transparent;border:1px solid var(--border-dim);color:var(--text-dim)">
+                Create Overlay Models
             </button>
         </div>
+    </div>
 
-        <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.82rem;color:var(--text-dim)">
-            <input type="checkbox" id="restore-reboot" checked>
-            Reboot the controller when the restore finishes
-        </label>
+    <!-- Pixel Controllers -->
+    <div class="settings-card">
+        <h2>Pixel Controllers</h2>
 
-        <div id="restore-progress" style="display:none;margin-top:0.25rem">
-            <div style="height:6px;background:rgba(255,255,255,0.12);border-radius:3px;overflow:hidden">
-                <div id="restore-bar" style="height:100%;width:0;background:var(--accent);transition:width 0.2s"></div>
+        <div class="form-field" style="flex-direction:row;align-items:center;gap:0.75rem">
+            <label for="s-genius-count" style="white-space:nowrap">Number of controllers</label>
+            <select id="s-genius-count"
+                    style="background:rgba(0,0,0,0.35);border:1px solid var(--border-dim);border-radius:6px;
+                           padding:0.45rem 0.7rem;color:var(--text);font-size:0.9rem;cursor:pointer">
+                {% for n in range(1, 9) %}
+                <option value="{{ n }}" {{ 'selected' if (settings.get('genius_pro_count') or '1')|int == n }}>{{ n }}</option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div id="genius-rows" style="display:flex;flex-direction:column;gap:0.6rem">
+            {% for i in range(1, 9) %}
+            {% set url_val = settings.get('genius_pro_url_' ~ i) or (settings.get('genius_pro_url') if i == 1 else '') %}
+            <div class="genius-row" data-idx="{{ i }}"
+                 style="display:flex;gap:0.5rem;align-items:center">
+                <span style="font-size:0.82rem;color:var(--text-dim);width:80px;flex-shrink:0">Controller {{ i }}</span>
+                <input type="text" class="genius-url-input"
+                       value="{{ (url_val or '') | e }}"
+                       placeholder="http://192.168.x.x"
+                       style="flex:1;background:rgba(0,0,0,0.35);border:1px solid var(--border-dim);
+                              border-radius:6px;padding:0.45rem 0.7rem;color:var(--text);font-size:0.88rem">
+                <button type="button" class="btn-upload genius-reboot-btn" data-idx="{{ i }}">Reboot</button>
+            </div>
+            {% endfor %}
+        </div>
+
+        <div>
+            <button id="btn-save-genius-urls" class="btn-save">Save URLs</button>
+        </div>
+    </div>
+
+        </div>
+    </details>
+
+    <details class="settings-group" id="group-network">
+        <summary>
+            <span class="settings-group-title">Network &amp; Remote Access</span>
+            <span class="settings-group-sub">Network, WiFi hotspot, remote access, data usage</span>
+        </summary>
+        <div class="settings-group-body">
+
+    <!-- Network -->
+    <div class="settings-card">
+        <h2>Network</h2>
+        <p class="net-note">
+            How this controller gets its address. A wrong value here can take it off
+            the network entirely — if that happens, join the hotspot below, or plug a
+            keyboard and screen into the controller and fix it from FPP's own menu.
+        </p>
+
+        <div id="net-loading" class="net-status">Reading the controller's network settings…</div>
+
+        <div id="net-body" style="display:none">
+            <div class="settings-row">
+                <label class="settings-label" for="net-iface">Interface</label>
+                <select id="net-iface" class="settings-input"></select>
+            </div>
+
+            <div id="net-status" class="net-status"></div>
+
+            <div class="settings-row">
+                <label class="settings-label" for="net-proto">Addressing</label>
+                <select id="net-proto" class="settings-input">
+                    <option value="dhcp">Automatic (DHCP)</option>
+                    <option value="static">Static IP</option>
+                </select>
+            </div>
+
+            <div id="net-static-fields">
+                <div class="settings-row">
+                    <label class="settings-label" for="net-address">IP Address</label>
+                    <input type="text" id="net-address" class="settings-input"
+                           placeholder="192.168.1.50" autocomplete="off"
+                           autocapitalize="off" autocorrect="off" spellcheck="false">
+                </div>
+                <div class="settings-row">
+                    <label class="settings-label" for="net-netmask">Subnet Mask</label>
+                    <input type="text" id="net-netmask" class="settings-input"
+                           placeholder="255.255.255.0" autocomplete="off"
+                           autocapitalize="off" autocorrect="off" spellcheck="false">
+                </div>
+            </div>
+
+            <div id="net-wifi-fields" style="display:none">
+                <div class="settings-row">
+                    <label class="settings-label" for="net-ssid">WiFi Network</label>
+                    <input type="text" id="net-ssid" class="settings-input" list="net-ssid-list"
+                           placeholder="Network name" autocomplete="off"
+                           autocapitalize="off" autocorrect="off" spellcheck="false">
+                    <datalist id="net-ssid-list"></datalist>
+                    <button type="button" id="btn-net-scan" class="btn-save btn-quiet"
+                            style="padding:0.45rem 1rem">Scan</button>
+                </div>
+                <div class="settings-row">
+                    <label class="settings-label" for="net-psk">WiFi Password</label>
+                    <input type="text" id="net-psk" class="settings-input"
+                           placeholder="8–63 characters, or blank for an open network"
+                           autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+                </div>
+                <div class="settings-row">
+                    <label class="settings-label">Hidden Network</label>
+                    <label class="toggle-switch" style="flex-shrink:0">
+                        <input type="checkbox" id="net-hidden">
+                        <span class="toggle-track"></span>
+                    </label>
+                </div>
+                <div class="settings-row">
+                    <label class="settings-label" for="net-backup-ssid">Backup WiFi</label>
+                    <input type="text" id="net-backup-ssid" class="settings-input"
+                           placeholder="optional — tried if the first is out of range"
+                           autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+                </div>
+                <div class="settings-row">
+                    <label class="settings-label" for="net-backup-psk">Backup Password</label>
+                    <input type="text" id="net-backup-psk" class="settings-input"
+                           placeholder="optional" autocomplete="off"
+                           autocapitalize="off" autocorrect="off" spellcheck="false">
+                </div>
+            </div>
+
+            <div class="settings-row">
+                <label class="settings-label" for="net-metric">Route Metric</label>
+                <input type="number" id="net-metric" class="settings-input"
+                       style="max-width:110px;min-width:0" min="0" max="9999" placeholder="auto">
+                <span class="hint" style="flex:1;min-width:180px">
+                    Lowest number wins when two interfaces are up at once.
+                </span>
+            </div>
+
+            <hr class="net-divider">
+
+            <p class="net-note" style="margin-bottom:0.75rem">
+                Gateway and DNS belong to the whole controller, not just the selected
+                interface. Leave them blank when DHCP supplies them.
+            </p>
+
+            <div class="settings-row">
+                <label class="settings-label" for="net-gateway">Gateway</label>
+                <input type="text" id="net-gateway" class="settings-input"
+                       placeholder="192.168.1.1" autocomplete="off"
+                       autocapitalize="off" autocorrect="off" spellcheck="false">
+            </div>
+            <div class="settings-row">
+                <label class="settings-label" for="net-dns1">Primary DNS</label>
+                <input type="text" id="net-dns1" class="settings-input"
+                       placeholder="192.168.1.1" autocomplete="off"
+                       autocapitalize="off" autocorrect="off" spellcheck="false">
+            </div>
+            <div class="settings-row">
+                <label class="settings-label" for="net-dns2">Secondary DNS</label>
+                <input type="text" id="net-dns2" class="settings-input"
+                       placeholder="8.8.8.8" autocomplete="off"
+                       autocapitalize="off" autocorrect="off" spellcheck="false">
+            </div>
+
+            <div style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-top:0.5rem">
+                <button id="btn-net-save" class="btn-save">Save</button>
+                <button id="btn-net-apply" class="btn-save btn-quiet">Save &amp; Apply Now</button>
+            </div>
+            <span class="hint">
+                <strong>Save</strong> writes the settings and leaves the network alone —
+                they come up at the next reboot. <strong>Save &amp; Apply Now</strong>
+                restarts the interface straight away, which drops this page if you are
+                connected through it.
+            </span>
+        </div>
+    </div>
+
+    <!-- WiFi hotspot (tethering) -->
+    <div class="settings-card">
+        <h2>WiFi Hotspot</h2>
+        <p class="net-note">
+            The controller's own access point, for reaching it when there is no usable
+            network. Join it from a phone or laptop and this page answers at
+            <strong id="teth-address">http://192.168.8.1/</strong>.
+        </p>
+
+        <div class="settings-row">
+            <label class="settings-label" for="teth-mode">Mode</label>
+            <select id="teth-mode" class="settings-input">
+                <option value="0">Automatic — only when nothing else connects</option>
+                <option value="1">Always on</option>
+                <option value="2">Disabled</option>
+            </select>
+        </div>
+        <p class="hint" id="teth-mode-hint" style="margin:-0.35rem 0 0.75rem"></p>
+
+        <div class="settings-row">
+            <label class="settings-label" for="teth-ssid">Hotspot Name</label>
+            <input type="text" id="teth-ssid" class="settings-input"
+                   placeholder="FPP" autocomplete="off"
+                   autocapitalize="off" autocorrect="off" spellcheck="false">
+        </div>
+        <div class="settings-row">
+            <label class="settings-label" for="teth-psk">Password</label>
+            <input type="text" id="teth-psk" class="settings-input"
+                   placeholder="8–63 characters" autocomplete="off"
+                   autocapitalize="off" autocorrect="off" spellcheck="false">
+        </div>
+
+        <div class="net-status">
+            Hotspot settings are read when the controller boots, so a change here takes
+            effect after a reboot.
+        </div>
+
+        <div>
+            <button id="btn-teth-save" class="btn-save">Save Hotspot Settings</button>
+        </div>
+    </div>
+
+    <!-- Remote Access -->
+    <div class="settings-card" id="remote-card" style="display:none">
+        <h2>Remote Access</h2>
+        <div class="hint" id="remote-state">Checking&hellip;</div>
+
+        <div id="remote-join" style="display:none">
+            <div class="form-field">
+                <label for="s-remote-code">Enrolment code</label>
+                <input type="text" id="s-remote-code" maxlength="80"
+                       autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+                       placeholder="Paste the code from the BLD portal">
+                <span class="hint">
+                    Your administrator creates this under Manage sites &rarr; Enrol device.
+                    It works once and expires after 24 hours.
+                </span>
+            </div>
+            <div>
+                <button id="btn-remote-join" class="btn-save">Enable Remote Access</button>
             </div>
         </div>
-        <p id="restore-status" style="font-size:0.8rem;color:var(--text-dim);margin:0;display:none"></p>
-        <ul id="restore-log" style="font-size:0.8rem;margin:0.25rem 0 0;padding-left:1.1rem;display:none"></ul>
+
+        <div id="remote-leave" style="display:none">
+            <div class="form-field">
+                <label>Remote address</label>
+                <div id="remote-address"></div>
+            </div>
+            <div>
+                <button id="btn-remote-leave" class="btn-save">Disconnect</button>
+            </div>
+            <span class="hint">
+                Disconnecting stops remote access from this controller. To remove the site
+                from the portal as well, ask your administrator to revoke it there.
+            </span>
+            <div class="form-field" id="remote-options" style="margin-top:14px">
+                <label><input type="checkbox" id="opt-maintenance"> Allow BLD to run maintenance actions</label>
+                <span class="hint">Restart the control panel or show player, reboot, update the software, clear stuck lights, or restore a backup you sent. BLD queues these in the portal; this controller collects them. Every one is recorded in the Activity log below.</span>
+                <label style="margin-top:8px"><input type="checkbox" id="opt-backup"> Send a settings backup to BLD every night</label>
+                <span class="hint">Your settings, scenes, playlists and branding (not sequences or music), kept encrypted at BLD so a replacement controller can be set up quickly. It contains your PIN hashes. <span id="opt-backup-at"></span></span>
+            </div>
+        </div>
     </div>
+
+    <!-- Data usage -->
+    <div class="settings-card" id="usage-card">
+        <h2>Data Usage</h2>
+        <div class="hint" id="usage-state">Checking&hellip;</div>
+        <table id="usage-table" style="display:none; margin-top:10px; border-collapse:collapse; width:100%">
+            <thead>
+                <tr style="text-align:left">
+                    <th style="padding:4px 8px 4px 0"></th>
+                    <th style="padding:4px 8px">Total</th>
+                    <th style="padding:4px 8px">Down</th>
+                    <th style="padding:4px 8px">Up</th>
+                    <th style="padding:4px 0 4px 8px">Via BLD tunnel</th>
+                </tr>
+            </thead>
+            <tbody id="usage-rows"></tbody>
+        </table>
+        <div id="usage-bars" style="display:none; margin-top:14px">
+            <label>Last 14 days</label>
+            <div id="usage-chart" style="display:flex; align-items:flex-end; gap:3px; height:56px; margin-top:6px"></div>
+        </div>
+        <span class="hint" id="usage-note" style="display:none">
+            Counts this controller's own traffic on <span id="usage-iface"></span> since data
+            usage was first recorded, so it includes everything the controller does, not just the
+            portal. Other devices on the same hotspot are not included and your carrier's own figure
+            is the one that counts.
+        </span>
+        <div style="margin-top:10px">
+            <button id="btn-usage-reset" class="btn-save" style="display:none">Reset totals</button>
+        </div>
+    </div>
+
+        </div>
+    </details>
+
+    <details class="settings-group" id="group-alerts">
+        <summary>
+            <span class="settings-group-title">Email Alerts</span>
+            <span class="settings-group-sub">Missed shows, upcoming show reminders</span>
+        </summary>
+        <div class="settings-group-body">
 
     <!-- Alerts -->
     <div class="settings-card">
-        <h2>Alerts</h2>
         <p style="font-size:0.82rem;color:var(--text-dim);margin:0 0 0.75rem">
             Send an email alert if a scheduled playlist is not playing within the
             configured delay, or if the player stops responding altogether. Uses Gmail with an
@@ -762,254 +1067,19 @@
         </div>
     </div>
 
-    <!-- Zones -->
+        </div>
+    </details>
+
+    <details class="settings-group" id="group-pins">
+        <summary>
+            <span class="settings-group-title">PINs &amp; Security</span>
+            <span class="settings-group-sub">Login PIN, staff PIN{% if session.get('is_master') %}, master PIN{% endif %}</span>
+        </summary>
+        <div class="settings-group-body">
+
+    <!-- Login PIN -->
     <div class="settings-card">
-        <h2>Color Zones</h2>
-        <p style="font-size:0.82rem;color:var(--text-dim);margin:0">
-            Rename zones or hide unused ones. These names appear on the Colors and Effects pages.
-            <em>All</em> always covers the whole display — a site that needs only one zone
-            can hide Zone 1–15 and use it alone.
-            Zone names here are display-only — the Pixel Overlay Model names
-            (<em>All</em>, <em>Zone 1</em>…<em>Zone 15</em>) must match what's configured on the controller.
-        </p>
-        <p style="font-size:0.82rem;color:var(--text-dim);margin:0">
-            Import a layout from xLights to give each zone its real matrix shape, so
-            overlay effects render across the model instead of along a single line.
-        </p>
-        <div id="zones-list" style="display:flex;flex-direction:column;gap:0.6rem;margin-top:0.25rem"></div>
-        <div style="display:flex;gap:0.65rem;flex-wrap:wrap;align-items:center">
-            <button id="btn-save-zones" class="btn-save">Save Zones</button>
-            <button id="btn-import-layout" type="button" class="btn-save"
-                    style="background:transparent;border:1px solid var(--border-dim);color:var(--text-dim)">
-                Import Layout
-            </button>
-            <button id="btn-clear-layout" type="button" class="btn-save"
-                    style="background:transparent;border:1px solid var(--border-dim);color:var(--text-dim)">
-                Clear Layout
-            </button>
-            <button id="btn-create-overlay-models" type="button" class="btn-save"
-                    style="background:transparent;border:1px solid var(--border-dim);color:var(--text-dim)">
-                Create Overlay Models
-            </button>
-        </div>
-    </div>
-
-    <!-- Pixel Controllers -->
-    <div class="settings-card">
-        <h2>Pixel Controllers</h2>
-
-        <div class="form-field" style="flex-direction:row;align-items:center;gap:0.75rem">
-            <label for="s-genius-count" style="white-space:nowrap">Number of controllers</label>
-            <select id="s-genius-count"
-                    style="background:rgba(0,0,0,0.35);border:1px solid var(--border-dim);border-radius:6px;
-                           padding:0.45rem 0.7rem;color:var(--text);font-size:0.9rem;cursor:pointer">
-                {% for n in range(1, 9) %}
-                <option value="{{ n }}" {{ 'selected' if (settings.get('genius_pro_count') or '1')|int == n }}>{{ n }}</option>
-                {% endfor %}
-            </select>
-        </div>
-
-        <div id="genius-rows" style="display:flex;flex-direction:column;gap:0.6rem">
-            {% for i in range(1, 9) %}
-            {% set url_val = settings.get('genius_pro_url_' ~ i) or (settings.get('genius_pro_url') if i == 1 else '') %}
-            <div class="genius-row" data-idx="{{ i }}"
-                 style="display:flex;gap:0.5rem;align-items:center">
-                <span style="font-size:0.82rem;color:var(--text-dim);width:80px;flex-shrink:0">Controller {{ i }}</span>
-                <input type="text" class="genius-url-input"
-                       value="{{ (url_val or '') | e }}"
-                       placeholder="http://192.168.x.x"
-                       style="flex:1;background:rgba(0,0,0,0.35);border:1px solid var(--border-dim);
-                              border-radius:6px;padding:0.45rem 0.7rem;color:var(--text);font-size:0.88rem">
-                <button type="button" class="btn-upload genius-reboot-btn" data-idx="{{ i }}">Reboot</button>
-            </div>
-            {% endfor %}
-        </div>
-
-        <div>
-            <button id="btn-save-genius-urls" class="btn-save">Save URLs</button>
-        </div>
-    </div>
-
-    <!-- Network -->
-    <div class="settings-card">
-        <h2>Network</h2>
-        <p class="net-note">
-            How this controller gets its address. A wrong value here can take it off
-            the network entirely — if that happens, join the hotspot below, or plug a
-            keyboard and screen into the controller and fix it from FPP's own menu.
-        </p>
-
-        <div id="net-loading" class="net-status">Reading the controller's network settings…</div>
-
-        <div id="net-body" style="display:none">
-            <div class="settings-row">
-                <label class="settings-label" for="net-iface">Interface</label>
-                <select id="net-iface" class="settings-input"></select>
-            </div>
-
-            <div id="net-status" class="net-status"></div>
-
-            <div class="settings-row">
-                <label class="settings-label" for="net-proto">Addressing</label>
-                <select id="net-proto" class="settings-input">
-                    <option value="dhcp">Automatic (DHCP)</option>
-                    <option value="static">Static IP</option>
-                </select>
-            </div>
-
-            <div id="net-static-fields">
-                <div class="settings-row">
-                    <label class="settings-label" for="net-address">IP Address</label>
-                    <input type="text" id="net-address" class="settings-input"
-                           placeholder="192.168.1.50" autocomplete="off"
-                           autocapitalize="off" autocorrect="off" spellcheck="false">
-                </div>
-                <div class="settings-row">
-                    <label class="settings-label" for="net-netmask">Subnet Mask</label>
-                    <input type="text" id="net-netmask" class="settings-input"
-                           placeholder="255.255.255.0" autocomplete="off"
-                           autocapitalize="off" autocorrect="off" spellcheck="false">
-                </div>
-            </div>
-
-            <div id="net-wifi-fields" style="display:none">
-                <div class="settings-row">
-                    <label class="settings-label" for="net-ssid">WiFi Network</label>
-                    <input type="text" id="net-ssid" class="settings-input" list="net-ssid-list"
-                           placeholder="Network name" autocomplete="off"
-                           autocapitalize="off" autocorrect="off" spellcheck="false">
-                    <datalist id="net-ssid-list"></datalist>
-                    <button type="button" id="btn-net-scan" class="btn-save btn-quiet"
-                            style="padding:0.45rem 1rem">Scan</button>
-                </div>
-                <div class="settings-row">
-                    <label class="settings-label" for="net-psk">WiFi Password</label>
-                    <input type="text" id="net-psk" class="settings-input"
-                           placeholder="8–63 characters, or blank for an open network"
-                           autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
-                </div>
-                <div class="settings-row">
-                    <label class="settings-label">Hidden Network</label>
-                    <label class="toggle-switch" style="flex-shrink:0">
-                        <input type="checkbox" id="net-hidden">
-                        <span class="toggle-track"></span>
-                    </label>
-                </div>
-                <div class="settings-row">
-                    <label class="settings-label" for="net-backup-ssid">Backup WiFi</label>
-                    <input type="text" id="net-backup-ssid" class="settings-input"
-                           placeholder="optional — tried if the first is out of range"
-                           autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
-                </div>
-                <div class="settings-row">
-                    <label class="settings-label" for="net-backup-psk">Backup Password</label>
-                    <input type="text" id="net-backup-psk" class="settings-input"
-                           placeholder="optional" autocomplete="off"
-                           autocapitalize="off" autocorrect="off" spellcheck="false">
-                </div>
-            </div>
-
-            <div class="settings-row">
-                <label class="settings-label" for="net-metric">Route Metric</label>
-                <input type="number" id="net-metric" class="settings-input"
-                       style="max-width:110px;min-width:0" min="0" max="9999" placeholder="auto">
-                <span class="hint" style="flex:1;min-width:180px">
-                    Lowest number wins when two interfaces are up at once.
-                </span>
-            </div>
-
-            <hr class="net-divider">
-
-            <p class="net-note" style="margin-bottom:0.75rem">
-                Gateway and DNS belong to the whole controller, not just the selected
-                interface. Leave them blank when DHCP supplies them.
-            </p>
-
-            <div class="settings-row">
-                <label class="settings-label" for="net-gateway">Gateway</label>
-                <input type="text" id="net-gateway" class="settings-input"
-                       placeholder="192.168.1.1" autocomplete="off"
-                       autocapitalize="off" autocorrect="off" spellcheck="false">
-            </div>
-            <div class="settings-row">
-                <label class="settings-label" for="net-dns1">Primary DNS</label>
-                <input type="text" id="net-dns1" class="settings-input"
-                       placeholder="192.168.1.1" autocomplete="off"
-                       autocapitalize="off" autocorrect="off" spellcheck="false">
-            </div>
-            <div class="settings-row">
-                <label class="settings-label" for="net-dns2">Secondary DNS</label>
-                <input type="text" id="net-dns2" class="settings-input"
-                       placeholder="8.8.8.8" autocomplete="off"
-                       autocapitalize="off" autocorrect="off" spellcheck="false">
-            </div>
-
-            <div style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-top:0.5rem">
-                <button id="btn-net-save" class="btn-save">Save</button>
-                <button id="btn-net-apply" class="btn-save btn-quiet">Save &amp; Apply Now</button>
-            </div>
-            <span class="hint">
-                <strong>Save</strong> writes the settings and leaves the network alone —
-                they come up at the next reboot. <strong>Save &amp; Apply Now</strong>
-                restarts the interface straight away, which drops this page if you are
-                connected through it.
-            </span>
-        </div>
-    </div>
-
-    <!-- WiFi hotspot (tethering) -->
-    <div class="settings-card">
-        <h2>WiFi Hotspot</h2>
-        <p class="net-note">
-            The controller's own access point, for reaching it when there is no usable
-            network. Join it from a phone or laptop and this page answers at
-            <strong id="teth-address">http://192.168.8.1/</strong>.
-        </p>
-
-        <div class="settings-row">
-            <label class="settings-label" for="teth-mode">Mode</label>
-            <select id="teth-mode" class="settings-input">
-                <option value="0">Automatic — only when nothing else connects</option>
-                <option value="1">Always on</option>
-                <option value="2">Disabled</option>
-            </select>
-        </div>
-        <p class="hint" id="teth-mode-hint" style="margin:-0.35rem 0 0.75rem"></p>
-
-        <div class="settings-row">
-            <label class="settings-label" for="teth-ssid">Hotspot Name</label>
-            <input type="text" id="teth-ssid" class="settings-input"
-                   placeholder="FPP" autocomplete="off"
-                   autocapitalize="off" autocorrect="off" spellcheck="false">
-        </div>
-        <div class="settings-row">
-            <label class="settings-label" for="teth-psk">Password</label>
-            <input type="text" id="teth-psk" class="settings-input"
-                   placeholder="8–63 characters" autocomplete="off"
-                   autocapitalize="off" autocorrect="off" spellcheck="false">
-        </div>
-
-        <div class="net-status">
-            Hotspot settings are read when the controller boots, so a change here takes
-            effect after a reboot.
-        </div>
-
-        <div>
-            <button id="btn-teth-save" class="btn-save">Save Hotspot Settings</button>
-        </div>
-    </div>
-
-    <!-- Activity log -->
-    <div class="settings-card" id="activity-card">
-        <h2>Activity log</h2>
-        <span class="hint">The last changes made on this controller: logins, settings, schedule edits, PIN changes and remote maintenance. PINs and other secrets are never recorded.</span>
-        <div style="margin-top:10px"><button id="btn-activity" class="btn-save">Show recent activity</button></div>
-        <div id="activity-list" style="margin-top:12px;overflow-x:auto"></div>
-    </div>
-
-    <!-- Security -->
-    <div class="settings-card">
-        <h2>Security</h2>
+        <h2>Login PIN</h2>
 
         <div class="form-field">
             <label for="s-cur-pw">Current PIN</label>
@@ -1054,27 +1124,7 @@
         </div>
     </div>
 
-    <!-- Master PIN (only visible when logged in via master PIN) -->
     {% if session.get('is_master') %}
-    <div class="settings-card">
-        <h2>Custom Menu</h2>
-        <p class="hint" style="font-size:0.78rem;color:var(--text-dim);line-height:1.5;margin:0">
-            Untick an item to hide it from the Custom menu and the home page for every login.
-            Hiding Color also removes Scenes, and hiding Effects removes saved effects,
-            from Controls and the playlist builder.
-            Anything already scheduled or in a playlist still runs.
-        </p>
-        {% for item, label in [('color', 'Color'), ('effects', 'Effects'), ('playlists', 'Playlists')] %}
-        <label class="zone-toggle">
-            <input type="checkbox" id="s-menu-{{ item }}" {{ '' if settings.get('hide_' ~ item) == '1' else 'checked' }}>
-            Show {{ label }}
-        </label>
-        {% endfor %}
-        <div>
-            <button id="btn-set-menu" class="btn-save">Save Menu</button>
-        </div>
-    </div>
-
     <div class="settings-card">
         <h2>Master PIN</h2>
 
@@ -1095,18 +1145,66 @@
             <button id="btn-set-master" class="btn-save">Set Master PIN</button>
         </div>
     </div>
-
-    <div class="settings-card">
-        <h2>Hand Over to Client</h2>
-        <p class="hint" style="font-size:0.78rem;color:var(--text-dim);line-height:1.5;margin:0">
-            Clears the recorded Terms of Service agreement and signs you out, so the next
-            person to log in (the client) is asked to agree. Do this as the last step of setup.
-        </p>
-        <div>
-            <button id="btn-reset-terms" class="btn-save btn-danger">Reset Terms Agreement</button>
-        </div>
-    </div>
     {% endif %}
+
+        </div>
+    </details>
+
+    <details class="settings-group" id="group-system">
+        <summary>
+            <span class="settings-group-title">System &amp; Maintenance</span>
+            <span class="settings-group-sub">Backup, activity log, reboot{% if session.get('is_master') %}, client handover{% endif %}</span>
+        </summary>
+        <div class="settings-group-body">
+
+    <!-- Backup & Restore -->
+    <div class="settings-card">
+        <h2>Backup &amp; Restore</h2>
+        <p style="font-size:0.82rem;color:var(--text-dim);margin:0">
+            A full backup holds everything needed to rebuild this controller — this UI's scenes,
+            colors and playlists, the controller's own settings, outputs, models and schedule, and the
+            sequence and audio files. Restore it onto a fresh controller and the show comes back.
+        </p>
+
+        <div id="backup-sections" style="margin-top:0.5rem">
+            <p style="font-size:0.8rem;color:var(--text-dim);margin:0">Checking what is on this controller…</p>
+        </div>
+
+        <p id="backup-total" style="font-size:0.82rem;color:var(--text);margin:0.15rem 0 0;display:none"></p>
+
+        <p style="font-size:0.78rem;color:var(--text-dim);margin:0">
+            The backup file also contains this UI's login PIN and internal token — keep it somewhere safe.
+        </p>
+
+        <div style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-top:0.25rem">
+            <button type="button" class="btn-save" id="btn-backup">Download Full Backup</button>
+            <button type="button" class="btn-save" id="btn-restore"
+                    style="background:transparent;border:1px solid var(--accent);color:var(--accent)">
+                Restore from Backup…
+            </button>
+        </div>
+
+        <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.82rem;color:var(--text-dim)">
+            <input type="checkbox" id="restore-reboot" checked>
+            Reboot the controller when the restore finishes
+        </label>
+
+        <div id="restore-progress" style="display:none;margin-top:0.25rem">
+            <div style="height:6px;background:rgba(255,255,255,0.12);border-radius:3px;overflow:hidden">
+                <div id="restore-bar" style="height:100%;width:0;background:var(--accent);transition:width 0.2s"></div>
+            </div>
+        </div>
+        <p id="restore-status" style="font-size:0.8rem;color:var(--text-dim);margin:0;display:none"></p>
+        <ul id="restore-log" style="font-size:0.8rem;margin:0.25rem 0 0;padding-left:1.1rem;display:none"></ul>
+    </div>
+
+    <!-- Activity log -->
+    <div class="settings-card" id="activity-card">
+        <h2>Activity log</h2>
+        <span class="hint">The last changes made on this controller: logins, settings, schedule edits, PIN changes and remote maintenance. PINs and other secrets are never recorded.</span>
+        <div style="margin-top:10px"><button id="btn-activity" class="btn-save">Show recent activity</button></div>
+        <div id="activity-list" style="margin-top:12px;overflow-x:auto"></div>
+    </div>
 
     <!-- System reboot -->
     <div class="settings-card">
@@ -1118,6 +1216,21 @@
             <button id="btn-reboot-pi" class="btn-save btn-danger">Reboot Controller</button>
         </div>
     </div>
+
+    {% if session.get('is_master') %}
+    <div class="settings-card">
+        <h2>Hand Over to Client</h2>
+        <p class="hint" style="font-size:0.78rem;color:var(--text-dim);line-height:1.5;margin:0">
+            Clears the recorded Terms of Service agreement and signs you out, so the next
+            person to log in (the client) is asked to agree. Do this as the last step of setup.
+        </p>
+        <div>
+            <button id="btn-reset-terms" class="btn-save btn-danger">Reset Terms Agreement</button>
+        </div>
+    {% endif %}
+
+        </div>
+    </details>
 
     <p class="settings-footer"><a href="{{ url_for('main.terms') }}">Terms of Service</a>
         <span class="settings-version">&middot; {{ app_version }}</span></p>
@@ -1220,6 +1333,24 @@
 {% endblock %}
 
 {% block extra_scripts %}
+<script>
+// Remember which settings groups are open, so a reload (backup restore, menu
+// save) does not fold everything away. Per browser; all closed to begin with.
+(function () {
+    const KEY = 'settingsOpenGroups';
+    const groups = Array.from(document.querySelectorAll('.settings-group'));
+    let open = [];
+    try { open = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { /* private window */ }
+    groups.forEach(g => {
+        if (Array.isArray(open) && open.includes(g.id)) g.open = true;
+        g.addEventListener('toggle', () => {
+            try {
+                localStorage.setItem(KEY, JSON.stringify(groups.filter(x => x.open).map(x => x.id)));
+            } catch (e) { /* not remembered */ }
+        });
+    });
+})();
+</script>
 <script>
 (function () {
     'use strict';
