@@ -89,6 +89,9 @@ def _add_missing_columns(app):
     wanted = [
         # (table, column, DDL type + default)
         ("custom_playlists", "random", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("custom_playlists", "crossfade", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("custom_playlists", "fade_seconds", "INTEGER NOT NULL DEFAULT 2"),
+        ("custom_playlist_items", "loops", "INTEGER NOT NULL DEFAULT 1"),
         # White level for RGBW zones; NULL = saved before white existed.
         ("saved_colors", "white", "INTEGER"),
         ("scene_zones", "white", "INTEGER"),
@@ -358,6 +361,8 @@ def _start_background_workers(app):
         start_monitor(app)
         from app.heartbeat import start_heartbeat
         start_heartbeat(app)
+        from app.crossfade_playlists import start_watcher
+        start_watcher(app)
 
 
 def _register_template_and_error_handlers(app):

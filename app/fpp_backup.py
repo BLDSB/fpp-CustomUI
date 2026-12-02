@@ -32,6 +32,7 @@ from flask import current_app
 
 from app import db
 from app import uploads
+from app.crossfade_playlists import GENERATED_PREFIX
 from app.fpp_api import fpp_url
 
 # Bumped only when the archive layout changes in a way a reader must know
@@ -121,12 +122,12 @@ def safe_relpath(name):
 
 # ── Survey (what is on this box, and how big) ────────────────────────────────
 
-def _dir_stats(path, skip=()):
+def _dir_stats(path, skip=(), skip_prefix=None):
     count = total = 0
     if os.path.isdir(path):
         for dirpath, _dirnames, filenames in os.walk(path):
             for fname in filenames:
-                if fname in skip:
+                if fname in skip or (skip_prefix and fname.startswith(skip_prefix)):
                     continue
                 try:
                     total += os.path.getsize(os.path.join(dirpath, fname))
@@ -166,7 +167,9 @@ def survey():
 
     root = media_root()
     for name in MEDIA_SECTIONS:
-        count, total = _dir_stats(os.path.join(root, name))
+        # Crossfade files are rebuilt from the sequences, so they are not worth carrying.
+        count, total = _dir_stats(os.path.join(root, name),
+                                  skip_prefix=GENERATED_PREFIX if name == "sequences" else None)
         out[name] = {
             "available": os.path.isdir(os.path.join(root, name)),
             "files": count,
@@ -490,6 +493,8 @@ def iter_archive(sections, identity=None):
             if not os.path.isdir(src):
                 continue
             for full, rel in _iter_files(src):
+                if section == "sequences" and os.path.basename(rel).startswith(GENERATED_PREFIX):
+                    continue
                 for chunk in _add_file(zf, sink, full, f"media/{section}/{rel}",
                                        compress=zipfile.ZIP_STORED):
                     yield chunk

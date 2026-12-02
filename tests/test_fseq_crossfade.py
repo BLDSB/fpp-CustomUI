@@ -6,34 +6,7 @@ import struct
 import pytest
 
 from app import fseq_crossfade as xf
-
-
-def write_fseq(path, frames, step_ms=25, flags20=0, sparse=0, major=2):
-    """A minimal FSEQ V2 file, laid out like FSEQ Tape Deck writes them."""
-    channels = len(frames[0])
-    head = struct.pack("<4sHBBHIIBBHHBBHI", b"PSEQ", 32, 0, major, 32, channels, len(frames),
-                       step_ms, 0, 0, 0, 1, 2, 0, 0)
-    head = bytearray(head)
-    head[20] = flags20
-    head[22] = sparse
-    with open(path, "wb") as fh:
-        fh.write(bytes(head))
-        for frame in frames:
-            fh.write(frame)
-    return str(path)
-
-
-def read_fseq(path):
-    data = open(path, "rb").read()
-    assert data[:4] == b"PSEQ"
-    offset = struct.unpack_from("<H", data, 4)[0]
-    channels, count = struct.unpack_from("<II", data, 10)
-    assert len(data) == offset + channels * count
-    return [data[offset + i * channels: offset + (i + 1) * channels] for i in range(count)], data
-
-
-def solid(value, count, channels=4):
-    return [bytes([value]) * channels for _ in range(count)]
+from fseq_helpers import read_fseq, solid, write_fseq
 
 
 @pytest.fixture
@@ -279,3 +252,30 @@ def test_a_single_frame_clip_still_builds(tmp_path):
     out = str(tmp_path / "out.fseq")
     result = xf.build([(a, 1), (b, 1)], out, fade_ms=2000, wrap=True)
     assert result.frames == 2 and result.blended_frames == 0     # no room to fade; plain cuts
+
+
+def test_check_accepts_buildable_sequences_and_names_the_problem_otherwise(tmp_path, clips):
+    xf.check([(clips[0], 1), (clips[1], 3)])
+    other = write_fseq(tmp_path / "slow.fseq", solid(10, 10), step_ms=40)
+    with pytest.raises(xf.FseqError, match="different frame times"):
+        xf.check([(clips[0], 1), (other, 1)])
+    with pytest.raises(xf.FseqError, match="every frame is dark"):
+        xf.check([(write_fseq(tmp_path / "dark.fseq", solid(0, 5)), 1)])
+
+
+def test_estimate_bytes_covers_the_built_file(tmp_path, clips):
+    items = [(clips[0], 3), (clips[1], 2)]
+    out = str(tmp_path / "out.fseq")
+    xf.build(items, out, fade_ms=250, wrap=True)
+    assert xf.estimate_bytes(items) >= os.path.getsize(out)
+    assert xf.estimate_bytes(items) == 32 + 4 * (40 * 3 + 40 * 2)
+
+
+def test_length_comes_from_the_header_of_any_v2_file(tmp_path, clips):
+    assert xf.length_seconds(clips[0]) == 1.0                      # 40 frames x 25 ms
+    compressed = write_fseq(tmp_path / "xl.fseq", solid(9, 80), flags20=1, sparse=2)
+    assert xf.length_seconds(compressed) == 2.0                    # compressed and sparse still report a length
+    junk = tmp_path / "junk.fseq"
+    junk.write_bytes(b"x" * 64)
+    assert xf.length_seconds(str(junk)) is None
+    assert xf.length_seconds(str(tmp_path / "missing.fseq")) is None

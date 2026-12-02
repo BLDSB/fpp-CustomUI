@@ -311,6 +311,10 @@ class CustomPlaylist(db.Model):
     # individually, which would separate each scene's URL command from the pause
     # that holds it. See _playlist_entries in app/routes/custom_playlists.py.
     random = db.Column(db.Boolean, nullable=False, default=False)
+    # Sequences-only playlists can be rendered into one file with eased fades
+    # between them; see app/crossfade_playlists.py.
+    crossfade = db.Column(db.Boolean, nullable=False, default=False)
+    fade_seconds = db.Column(db.Integer, nullable=False, default=2)
     items = db.relationship(
         "CustomPlaylistItem",
         backref="playlist",
@@ -325,6 +329,8 @@ class CustomPlaylist(db.Model):
             "name": self.name,
             "repeat": self.repeat,
             "random": self.random,
+            "crossfade": self.crossfade,
+            "fade_seconds": self.fade_seconds,
             "items": [i.to_dict(lookups) for i in sorted(self.items, key=lambda i: i.position)],
         }
 
@@ -343,6 +349,8 @@ class CustomPlaylistItem(db.Model):
     ref_id = db.Column(db.Integer, nullable=True)      # Scene / EffectPreset id
     ref_name = db.Column(db.String(255), nullable=True)  # .fseq filename
     duration = db.Column(db.Integer, nullable=False, default=30)
+    # Sequences only: how many times the sequence plays before the next item.
+    loops = db.Column(db.Integer, nullable=False, default=1)
 
     def resolve(self, lookups=None):
         """Display label plus whether the thing this points at still exists.
@@ -374,6 +382,7 @@ class CustomPlaylistItem(db.Model):
             "ref_id": self.ref_id,
             "ref_name": self.ref_name,
             "duration": self.duration,
+            "loops": self.loops,
             "label": label,
             "missing": missing,
         }

@@ -169,6 +169,19 @@
     .item-dur:focus { outline: none; border-color: var(--accent); }
     .item-dur-unit { font-size: 0.75rem; color: var(--text-dim); flex-shrink: 0; }
     .item-dur-spacer { width: 74px; flex-shrink: 0; }
+    .item-loops { width: 62px; }
+    .item-time { display: block; font-size: 0.72rem; color: var(--text-dim); }
+    .fade-select {
+        background: var(--bg);
+        border: 1px solid var(--border-dim);
+        border-radius: 4px;
+        color: var(--text);
+        padding: 0.2rem 0.3rem;
+        font-size: 0.82rem;
+    }
+    .crossfade-note { font-size: 0.78rem; color: var(--text-dim); margin: -0.4rem 0 0; }
+    .crossfade-note.bad { color: var(--accent); }
+    .repeat-row.disabled { opacity: 0.45; }
 
     /* Generous hit areas — this runs on a Pi touchscreen. */
     .item-btn {
@@ -287,6 +300,20 @@
                     <input type="checkbox" id="pl-random">
                     Randomize
                 </label>
+                <label class="repeat-row" id="xfade-row"
+                       title="Fade from each sequence into the next instead of cutting. Needs every item to be a sequence.">
+                    <input type="checkbox" id="pl-crossfade">
+                    Crossfade
+                </label>
+                <label class="repeat-row" id="fade-row" hidden>
+                    <select id="pl-fade" class="fade-select" aria-label="Fade length">
+                        <option value="1">1 s</option><option value="2" selected>2 s</option>
+                        <option value="3">3 s</option><option value="4">4 s</option>
+                        <option value="5">5 s</option><option value="8">8 s</option>
+                        <option value="10">10 s</option>
+                    </select>
+                    fade
+                </label>
             </div>
         </div>
 
@@ -295,6 +322,8 @@
         <p class="random-note" id="random-note" hidden>
             Shuffled on every play — the order below is just the running list.
         </p>
+
+        <p class="crossfade-note" id="crossfade-note" hidden></p>
 
         <div id="item-list"><p class="empty-state">No items yet — add one below.</p></div>
 
@@ -353,6 +382,11 @@
     const repeatBox  = document.getElementById('pl-repeat');
     const randomBox  = document.getElementById('pl-random');
     const randomNote = document.getElementById('random-note');
+    const fadeBox    = document.getElementById('pl-crossfade');
+    const fadeRow    = document.getElementById('fade-row');
+    const fadeSel    = document.getElementById('pl-fade');
+    const xfadeRow   = document.getElementById('xfade-row');
+    const xfadeNote  = document.getElementById('crossfade-note');
     const titleEl    = document.getElementById('builder-title');
     const totalEl    = document.getElementById('total-time');
     const btnSave    = document.getElementById('btn-save');
@@ -363,6 +397,8 @@
     let items = [];
 
     let scenes = [], presets = [], sequences = [];
+    let lengths = {};              // sequence file name -> seconds
+    let editingStatus = null;      // crossfade_status of the playlist being edited
     let activeTab = document.querySelector('.palette-tab.active').dataset.tab;
 
     const BADGE = { scene: 'Scene', effect: 'Effect', sequence: 'Sequence', pause: 'Pause' };
@@ -370,22 +406,90 @@
 
     // ── Builder rendering ──────────────────────────────────────
 
+    function seqLen(name) {
+        const v = lengths[name] ?? lengths[name + '.fseq'];
+        return Number.isFinite(v) ? v : null;
+    }
+
+    function fmtClock(secs) {
+        secs = Math.round(secs);
+        const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
+        const pad = n => String(n).padStart(2, '0');
+        return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+    }
+
+    function allSequences() {
+        return items.length > 0 && items.every(i => i.item_type === 'sequence');
+    }
+
     function fmtTotal() {
-        // Sequence items run for their own length, which only FPP knows, so the
-        // total is a floor rather than an exact runtime.
-        let secs = 0, hasSeq = false;
+        // A sequence runs for its own length times its loops.  The length comes
+        // from the file's header; when it cannot be read the total is a floor.
+        let secs = 0, unknown = false;
+        const runs = [];
         items.forEach(i => {
-            if (i.item_type === 'sequence') { hasSeq = true; return; }
-            secs += Number(i.duration) || 0;
+            if (i.item_type === 'sequence') {
+                const len = seqLen(i.ref_name);
+                if (len === null) { unknown = true; return; }
+                const run = len * (Number(i.loops) || 1);
+                runs.push(run);
+                secs += run;
+            } else {
+                secs += Number(i.duration) || 0;
+            }
         });
         if (!items.length) return '';
-        const m = Math.floor(secs / 60), s = secs % 60;
-        const t = m ? `${m}m ${s}s` : `${s}s`;
-        return `${items.length} item${items.length === 1 ? '' : 's'} · ${hasSeq ? t + ' + sequences' : t}`;
+        if (fadeBox.checked && !unknown && runs.length) {
+            // Each fade takes at most half of either neighbour, as the builder does.
+            const f = Number(fadeSel.value) || 2;
+            const n = runs.length;
+            const last = repeatBox.checked ? n : n - 1;
+            for (let k = 0; k < last; k++) {
+                secs -= Math.min(f, runs[k] / 2, runs[(k + 1) % n] / 2);
+            }
+        }
+        const t = fmtClock(secs);
+        return `${items.length} item${items.length === 1 ? '' : 's'} · ${unknown ? t + ' + sequences' : t}`;
+    }
+
+    function xfadeMessage() {
+        if (!fadeBox.checked) return null;
+        if (editingStatus && editingStatus.state === 'failed') {
+            return { bad: true, text: `Crossfade could not be prepared: ${editingStatus.message} The playlist plays with normal cuts.` };
+        }
+        if (editingStatus && editingStatus.state === 'preparing') {
+            return { bad: false, text: 'Preparing the crossfade… until it is ready the playlist plays with normal cuts.' };
+        }
+        if (editingStatus && editingStatus.state === 'ready') {
+            return { bad: false, text: 'Crossfade is ready.' };
+        }
+        return { bad: false, text: 'The crossfade is prepared when you save. This takes a few seconds.' };
+    }
+
+    // Crossfade needs sequences only and cannot shuffle; keep the controls honest.
+    function syncToggles() {
+        const ok = allSequences();
+        if (!ok && fadeBox.checked) fadeBox.checked = false;
+        if (randomBox.checked && fadeBox.checked) fadeBox.checked = false;
+        fadeBox.disabled = !ok || randomBox.checked;
+        xfadeRow.classList.toggle('disabled', fadeBox.disabled);
+        xfadeRow.title = !ok && items.length
+            ? 'Crossfade needs every item to be a sequence.'
+            : randomBox.checked ? 'Crossfade cannot be combined with Randomize.'
+            : 'Fade from each sequence into the next instead of cutting.';
+        randomBox.disabled = fadeBox.checked;
+        fadeRow.hidden = !fadeBox.checked;
+        const msg = xfadeMessage();
+        xfadeNote.hidden = !msg;
+        if (msg) {
+            xfadeNote.textContent = msg.text;
+            xfadeNote.classList.toggle('bad', msg.bad);
+        }
+        totalEl.textContent = fmtTotal();
     }
 
     function renderItems() {
-        totalEl.textContent = fmtTotal();
+        syncToggles();
         if (!items.length) {
             itemList.innerHTML = '<p class="empty-state">No items yet — add one below.</p>';
             return;
@@ -395,15 +499,22 @@
             const row = document.createElement('div');
             row.className = 'item-row' + (item.missing ? ' missing' : '');
 
+            const len = item.item_type === 'sequence' ? seqLen(item.ref_name) : null;
+            const loops = Number(item.loops) || 1;
+            const timeNote = len === null ? ''
+                : `<span class="item-time">${loops > 1 ? `${loops} × ${fmtClock(len)} = ` : ''}${fmtClock(len * loops)}</span>`;
+
             const durCell = item.item_type === 'sequence'
-                ? '<span class="item-dur-spacer"></span><span class="item-dur-unit">full</span>'
+                ? `<input type="number" class="item-dur item-loops" min="1" max="999" value="${loops}"
+                          data-idx="${idx}" data-no-vkb aria-label="Number of loops">
+                   <span class="item-dur-unit">${loops === 1 ? 'loop' : 'loops'}</span>`
                 : `<input type="number" class="item-dur" min="1" max="86400" value="${Number(item.duration) || 1}"
                           data-idx="${idx}" data-no-vkb aria-label="Duration in seconds">
                    <span class="item-dur-unit">sec</span>`;
 
             row.innerHTML = `
                 <span class="item-badge">${BADGE[item.item_type]}</span>
-                <span class="item-label" title="${escHtml(item.label)}">${escHtml(item.label)}${item.missing ? ' (deleted)' : ''}</span>
+                <span class="item-label" title="${escHtml(item.label)}">${escHtml(item.label)}${item.missing ? ' (deleted)' : ''}${timeNote}</span>
                 ${durCell}
                 <button class="item-btn up" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''}
                         aria-label="Move up">&#9650;</button>
@@ -436,6 +547,11 @@
         const idx = Number(e.target.dataset.idx);
         let v = parseInt(e.target.value, 10);
         if (!Number.isFinite(v) || v < 1) v = 1;
+        if (e.target.classList.contains('item-loops')) {
+            items[idx].loops = Math.min(v, 999);
+            renderItems();
+            return;
+        }
         if (v > 86400) v = 86400;
         items[idx].duration = v;
         e.target.value = v;
@@ -483,7 +599,7 @@
         if (kind === 'pause') {
             items.push({ item_type: 'pause', duration: DEFAULT_DURATION.pause, label: 'Pause' });
         } else if (kind === 'sequence') {
-            items.push({ item_type: 'sequence', ref_name: btn.dataset.name, label: btn.dataset.name });
+            items.push({ item_type: 'sequence', ref_name: btn.dataset.name, label: btn.dataset.name, loops: 1 });
         } else {
             const id = Number(btn.dataset.id);
             const src = kind === 'scene' ? scenes : presets;
@@ -507,8 +623,13 @@
             row.className = 'saved-row' + (pl.id === editingId ? ' editing' : '');
             const n = pl.items.length;
             const broken = pl.items.filter(i => i.missing).length;
+            const xs = pl.crossfade_status || {};
+            const xfade = !pl.crossfade ? ''
+                : xs.state === 'ready' ? ` · ${pl.fade_seconds} s crossfade`
+                : xs.state === 'failed' ? ' · crossfade unavailable'
+                : ' · preparing crossfade…';
             const meta = `${n} item${n === 1 ? '' : 's'}${pl.repeat ? ' · loops' : ''}` +
-                         (pl.random ? ' · shuffled' : '') +
+                         (pl.random ? ' · shuffled' : '') + xfade +
                          (broken ? ` · ${broken} missing` : '');
             row.innerHTML = `
                 <button class="saved-main" data-act="play" data-name="${escHtml(pl.name)}">
@@ -525,10 +646,26 @@
 
     let saved = [];
 
+    let pollTimer = null, pollCount = 0;
+
+    // While a crossfade is being prepared, look again every few seconds so the
+    // list changes from "preparing" to ready (or says why not) on its own.
+    function pollWhilePreparing() {
+        clearTimeout(pollTimer);
+        const waiting = saved.some(p => p.crossfade && (p.crossfade_status || {}).state === 'preparing');
+        if (!waiting || pollCount++ > 200) { pollCount = 0; return; }
+        pollTimer = setTimeout(loadSaved, 3000);
+    }
+
     async function loadSaved() {
         try {
             saved = await apiFetch('/api/custom-playlists');
             renderSaved(saved);
+            if (editingId !== null) {
+                const cur = saved.find(p => p.id === editingId);
+                if (cur && fadeBox.checked === !!cur.crossfade) { editingStatus = cur.crossfade_status || null; syncToggles(); }
+            }
+            pollWhilePreparing();
         } catch (err) {
             savedList.innerHTML = `<p class="empty-state">Error: ${escHtml(err.message)}</p>`;
         }
@@ -577,9 +714,12 @@
         repeatBox.checked = !!pl.repeat;
         randomBox.checked = !!pl.random;
         randomNote.hidden = !pl.random;
+        fadeBox.checked = !!pl.crossfade;
+        fadeSel.value = String(pl.fade_seconds || 2);
+        editingStatus = pl.crossfade_status || null;
         items = pl.items.map(i => ({
             item_type: i.item_type, ref_id: i.ref_id, ref_name: i.ref_name,
-            duration: i.duration, label: i.label, missing: i.missing,
+            duration: i.duration, loops: i.loops || 1, label: i.label, missing: i.missing,
         }));
         titleEl.textContent = `Editing "${pl.name}"`;
         btnSave.textContent = 'Save Changes';
@@ -595,6 +735,9 @@
         repeatBox.checked = true;
         randomBox.checked = false;
         randomNote.hidden = true;
+        fadeBox.checked = false;
+        fadeSel.value = '2';
+        editingStatus = null;
         titleEl.textContent = 'New Playlist';
         btnSave.textContent = 'Save Playlist';
         renderItems();
@@ -603,6 +746,13 @@
 
     randomBox.addEventListener('change', () => {
         randomNote.hidden = !randomBox.checked;
+        syncToggles();
+    });
+    repeatBox.addEventListener('change', syncToggles);
+    fadeSel.addEventListener('change', syncToggles);
+    fadeBox.addEventListener('change', () => {
+        editingStatus = null;       // the saved status described the saved settings, not this edit
+        syncToggles();
     });
 
     document.getElementById('btn-new').addEventListener('click', resetBuilder);
@@ -628,23 +778,24 @@
             name,
             repeat: repeatBox.checked,
             random: randomBox.checked,
+            crossfade: fadeBox.checked,
+            fade_seconds: Number(fadeSel.value) || 2,
             items: items.map(i => ({
                 item_type: i.item_type,
                 ref_id: i.ref_id,
                 ref_name: i.ref_name,
                 duration: i.duration,
+                loops: i.loops || 1,
             })),
         };
 
         btnSave.disabled = true;
         try {
-            if (editingId === null) {
-                await apiFetch('/api/custom-playlists', 'POST', payload);
-                showToast(`Playlist "${name}" saved`, 'success');
-            } else {
-                await apiFetch(`/api/custom-playlists/${editingId}`, 'PUT', payload);
-                showToast(`Playlist "${name}" updated`, 'success');
-            }
+            await (editingId === null
+                ? apiFetch('/api/custom-playlists', 'POST', payload)
+                : apiFetch(`/api/custom-playlists/${editingId}`, 'PUT', payload));
+            const note = payload.crossfade ? ' — preparing the crossfade…' : '';
+            showToast(`Playlist "${name}" ${editingId === null ? 'saved' : 'updated'}${note}`, 'success');
             await loadSaved();
             resetBuilder();
         } catch (err) {
@@ -657,11 +808,13 @@
     // ── Init ───────────────────────────────────────────────────
 
     (async function init() {
-        const [s, p, q] = await Promise.all([
+        const [s, p, q, l] = await Promise.all([
             apiFetch('/api/scenes').catch(() => []),
             apiFetch('/api/effects/presets').catch(() => []),
             apiFetch('/api/sequences').catch(() => ({ sequences: [] })),
+            apiFetch('/api/sequences/lengths').catch(() => ({ lengths: {} })),
         ]);
+        lengths = (l && l.lengths) || {};
         scenes = Array.isArray(s) ? s : [];
         presets = Array.isArray(p) ? p : [];
         sequences = (q && q.sequences) || [];

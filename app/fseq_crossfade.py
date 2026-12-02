@@ -144,6 +144,69 @@ def _blend(a, b, weight):
     return bytes((x * inverse + y * weight + half) >> 16 for x, y in zip(a, b))
 
 
+def _open_all(items, clips):
+    """Open every sequence into ``clips`` and confirm they can be joined.
+
+    Every clip opened so far is left in ``clips`` even if a later one fails, so
+    the caller can close them all.
+    """
+    if not items:
+        raise FseqError("there is nothing to build")
+    for path, loops in items:
+        if int(loops) < 1:
+            raise FseqError(f"{os.path.basename(path)}: loops must be at least 1")
+    for path, _ in items:
+        clips.append(Sequence(path))
+    first = clips[0]
+    for clip in clips:
+        if clip.step_ms != first.step_ms:
+            raise FseqError(
+                "the sequences use different frame times "
+                f"({first.step_ms} ms in {os.path.basename(first.path)}, "
+                f"{clip.step_ms} ms in {os.path.basename(clip.path)})"
+            )
+    return [clip.lit_range() for clip in clips]
+
+
+def check(items):
+    """Raise :class:`FseqError` if ``items`` could not be built.  Reads only the
+    headers and the dark frames at each end, so it is cheap enough to run on a
+    save before committing to a full build."""
+    clips = []
+    try:
+        _open_all(items, clips)
+    finally:
+        for clip in clips:
+            clip.close()
+
+
+def estimate_bytes(items):
+    """An upper bound on the size of the built file, for a free-space check."""
+    clips = []
+    try:
+        _open_all(items, clips)
+        channels = max(clip.channels for clip in clips)
+        frames = sum(clip.frames * int(loops) for clip, (_, loops) in zip(clips, items))
+        return HEADER_LENGTH + channels * frames
+    finally:
+        for clip in clips:
+            clip.close()
+
+
+def length_seconds(path):
+    """Play time of any FSEQ V2 file, compressed or not, from its header alone;
+    ``None`` if it is not one.  Used to show how long a sequence runs."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(HEADER_LENGTH)
+    except OSError:
+        return None
+    if len(head) < HEADER_LENGTH or head[:4] != b"PSEQ" or head[7] != 2:
+        return None
+    frames = struct.unpack_from("<I", head, 14)[0]
+    return frames * head[18] / 1000 if head[18] else None
+
+
 def build(items, out_path, fade_ms=2000, wrap=False):
     """Render ``items`` — a list of ``(path, loops)`` — into ``out_path``.
 
@@ -152,11 +215,6 @@ def build(items, out_path, fade_ms=2000, wrap=False):
     complete, so a half-built file is never played.
     """
     started = time.monotonic()
-    if not items:
-        raise FseqError("there is nothing to build")
-    for path, loops in items:
-        if int(loops) < 1:
-            raise FseqError(f"{os.path.basename(path)}: loops must be at least 1")
     if fade_ms < 0:
         raise FseqError("the fade length cannot be negative")
     resolved = os.path.realpath(out_path)
@@ -166,18 +224,9 @@ def build(items, out_path, fade_ms=2000, wrap=False):
     clips = []
     partial = out_path + ".partial"
     try:
-        for path, _ in items:
-            clips.append(Sequence(path))
+        spans = _open_all(items, clips)
         step_ms = clips[0].step_ms
-        for clip in clips:
-            if clip.step_ms != step_ms:
-                raise FseqError(
-                    "the sequences use different frame times "
-                    f"({clips[0].step_ms} ms in {os.path.basename(clips[0].path)}, "
-                    f"{clip.step_ms} ms in {os.path.basename(clip.path)})"
-                )
         channels = max(clip.channels for clip in clips)
-        spans = [clip.lit_range() for clip in clips]
         totals = [count * int(loops) for (_, count), (_, loops) in zip(spans, items)]
         count = len(clips)
         fades = fade_lengths(totals, round(fade_ms / step_ms), wrap)
