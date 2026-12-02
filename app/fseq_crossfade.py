@@ -5,9 +5,11 @@ only cut between them.  To fade instead, the controller renders the whole run
 into a single new file ahead of time and the playlist plays that.  Nothing here
 touches the source sequences.
 
-Scope of the first version: uncompressed, non-sparse FSEQ V2, which is what FSEQ
-Tape Deck writes.  Anything else is refused with a message naming the file, so
-the caller can fall back to plain hard cuts rather than guess.
+Reads FSEQ V2 files as FSEQ Tape Deck writes them (uncompressed) and as xLights
+writes them (zstd or zlib compressed in blocks, optionally sparse).  The result is
+always uncompressed, which FPP plays without any decoding work.  Anything else is
+refused with a message naming the file, so the caller can fall back to plain hard
+cuts rather than guess.
 
 Standard library only — it has to run on a stock FPP image, and measured on a
 Raspberry Pi 3 B+ a 12-minute, 1,024-channel show builds in a few seconds.
@@ -20,9 +22,14 @@ Each item is its clip repeated ``loops`` times.  With ``wrap`` the last item's
 tail is also dissolved into the first item's head and that blend becomes the
 start of the file, so a player that repeats the file sees no cut at the seam.
 """
+import bisect
 import os
+import shutil
 import struct
+import subprocess
 import time
+import zlib
+from collections import OrderedDict
 from dataclasses import dataclass, field
 
 HEADER_LENGTH = 32
@@ -33,8 +40,40 @@ class FseqError(ValueError):
     """A sequence cannot be used; the message names the file and says why."""
 
 
+COMPRESSION_NONE, COMPRESSION_ZSTD, COMPRESSION_ZLIB = 0, 1, 2
+_BLOCK_CACHE = 3        # decompressed blocks kept per file
+
+
+def _zstd_decompress(data):
+    """Decompress one zstd frame with whatever the controller has: the Python
+    package, Python 3.14's own module, or the ``zstd`` tool that ships with FPP."""
+    try:
+        import zstandard
+        return zstandard.ZstdDecompressor().decompressobj().decompress(data)
+    except ImportError:
+        pass
+    try:
+        from compression import zstd
+        return zstd.decompress(data)
+    except ImportError:
+        pass
+    tool = shutil.which("zstd")
+    if not tool:
+        raise FseqError("zstd-compressed sequences need the zstd tool, which is not installed on the controller")
+    done = subprocess.run([tool, "-d", "-c", "-q"], input=data, capture_output=True)
+    if done.returncode:
+        raise FseqError("a zstd block could not be decompressed")
+    return done.stdout
+
+
 class Sequence:
-    """Random-access reader for an uncompressed, non-sparse FSEQ V2 file."""
+    """Random-access reader for an FSEQ V2 file: uncompressed or zlib/zstd
+    compressed in blocks, with or without sparse channel ranges.
+
+    ``channels`` is the width of one stored frame.  For a sparse file that is the
+    total of its ranges, not the header's channel count (kept in
+    ``header_channels``).
+    """
 
     def __init__(self, path):
         self.path = path
@@ -44,30 +83,95 @@ class Sequence:
         except OSError as exc:
             raise FseqError(f"{name}: cannot be opened ({exc.strerror or exc})") from exc
         try:
-            head = self._file.read(HEADER_LENGTH)
-            if len(head) < HEADER_LENGTH or head[:4] != b"PSEQ":
-                raise FseqError(f"{name}: not an FSEQ file")
-            if head[7] != 2:
-                raise FseqError(f"{name}: only FSEQ version 2 is supported")
-            self.offset = struct.unpack_from("<H", head, 4)[0]
-            self.channels, self.frames = struct.unpack_from("<II", head, 10)
-            self.step_ms = head[18]
-            if head[20] & 0x0F:
-                raise FseqError(f"{name}: compressed sequences are not supported yet")
-            if head[22]:
-                raise FseqError(f"{name}: sparse sequences are not supported yet")
-            if self.offset < HEADER_LENGTH or not (self.channels and self.frames and self.step_ms):
-                raise FseqError(f"{name}: the file header is not valid")
-            if os.path.getsize(path) < self.offset + self.channels * self.frames:
-                raise FseqError(f"{name}: the file is shorter than its header says")
+            self._read_header(name)
         except BaseException:
             self._file.close()
             raise
         self._blank = bytes(self.channels)
+        self._cache = OrderedDict()
+
+    def _read_header(self, name):
+        head = self._file.read(HEADER_LENGTH)
+        if len(head) < HEADER_LENGTH or head[:4] != b"PSEQ":
+            raise FseqError(f"{name}: not an FSEQ file")
+        if head[7] != 2:
+            raise FseqError(f"{name}: only FSEQ version 2 is supported")
+        self.offset = struct.unpack_from("<H", head, 4)[0]
+        self.header_channels, self.frames = struct.unpack_from("<II", head, 10)
+        self.step_ms = head[18]
+        self.compression = head[20] & 0x0F
+        block_count = ((head[20] >> 4) << 8) | head[21]
+        range_count = head[22]
+        if self.compression not in (COMPRESSION_NONE, COMPRESSION_ZSTD, COMPRESSION_ZLIB):
+            raise FseqError(f"{name}: this kind of compression is not supported")
+
+        # After the fixed header: the block index, then the sparse ranges.
+        index_end = HEADER_LENGTH + 8 * block_count + 6 * range_count
+        if self.offset < index_end or not (self.header_channels and self.frames and self.step_ms):
+            raise FseqError(f"{name}: the file header is not valid")
+        table = self._file.read(index_end - HEADER_LENGTH)
+        if len(table) < index_end - HEADER_LENGTH:
+            raise FseqError(f"{name}: the file header is not valid")
+        entries = [struct.unpack_from("<II", table, 8 * i) for i in range(block_count)]
+        self.ranges = []
+        base = 8 * block_count
+        for i in range(range_count):
+            raw = table[base + 6 * i: base + 6 * i + 6]
+            self.ranges.append((int.from_bytes(raw[:3], "little"), int.from_bytes(raw[3:], "little")))
+        self.channels = sum(count for _, count in self.ranges) if self.ranges else self.header_channels
+        if not self.channels:
+            raise FseqError(f"{name}: the file header is not valid")
+
+        size = os.path.getsize(self.path)
+        if self.compression == COMPRESSION_NONE:
+            if size < self.offset + self.channels * self.frames:
+                raise FseqError(f"{name}: the file is shorter than its header says")
+            self._starts = None
+            return
+        if not entries or entries[0][0] != 0:
+            raise FseqError(f"{name}: the file header is not valid")
+        # (first frame, frame count, file position, stored size) for each block.
+        self._starts = [first for first, _ in entries]
+        if self._starts != sorted(self._starts) or self._starts[-1] >= self.frames:
+            raise FseqError(f"{name}: the file header is not valid")
+        self._blocks = []
+        position = self.offset
+        for number, (first, stored) in enumerate(entries):
+            end = entries[number + 1][0] if number + 1 < len(entries) else self.frames
+            self._blocks.append((first, end - first, position, stored))
+            position += stored
+        if position > size:
+            raise FseqError(f"{name}: the file is shorter than its header says")
+
+    def _block(self, number):
+        cached = self._cache.get(number)
+        if cached is not None:
+            self._cache.move_to_end(number)
+            return cached
+        _, count, position, stored = self._blocks[number]
+        if stored == 0:
+            data = bytes(count * self.channels)       # an empty block is all zero
+        else:
+            self._file.seek(position)
+            raw = self._file.read(stored)
+            try:
+                data = zlib.decompress(raw) if self.compression == COMPRESSION_ZLIB else _zstd_decompress(raw)
+            except zlib.error as exc:
+                raise FseqError(f"{os.path.basename(self.path)}: a block could not be decompressed") from exc
+            if len(data) != count * self.channels:
+                raise FseqError(f"{os.path.basename(self.path)}: the file's data does not match its header")
+        self._cache[number] = data
+        while len(self._cache) > _BLOCK_CACHE:
+            self._cache.popitem(last=False)
+        return data
 
     def frame(self, index):
-        self._file.seek(self.offset + index * self.channels)
-        return self._file.read(self.channels)
+        if self._starts is None:
+            self._file.seek(self.offset + index * self.channels)
+            return self._file.read(self.channels)
+        number = bisect.bisect_right(self._starts, index) - 1
+        within = index - self._blocks[number][0]
+        return self._block(number)[within * self.channels:(within + 1) * self.channels]
 
     def is_dark(self, index):
         return self.frame(index) == self._blank
@@ -106,10 +210,16 @@ class BuildResult:
         return self.frames * self.step_ms / 1000
 
 
-def _header(channels, frames, step_ms):
-    """The same 32-byte layout FSEQ Tape Deck writes: V2.0, uncompressed."""
-    return struct.pack("<4sHBBHIIBBHHBBHI", b"PSEQ", HEADER_LENGTH, 0, 2, HEADER_LENGTH,
+def _header(channels, frames, step_ms, ranges=()):
+    """The same layout FSEQ Tape Deck writes: V2.0, uncompressed.  Sparse
+    ranges, when the sources have them, go straight after the 32 bytes."""
+    offset = HEADER_LENGTH + 6 * len(ranges)
+    head = struct.pack("<4sHBBHIIBBHHBBHI", b"PSEQ", offset, 0, 2, HEADER_LENGTH,
                        channels, frames, step_ms, 0, 0, 0, 1, 2, 0, 0)
+    head = bytearray(head)
+    head[22] = len(ranges)
+    return bytes(head) + b"".join(start.to_bytes(3, "little") + count.to_bytes(3, "little")
+                                  for start, count in ranges)
 
 
 def fade_lengths(totals, fade_frames, wrap):
@@ -165,6 +275,14 @@ def _open_all(items, clips):
                 f"({first.step_ms} ms in {os.path.basename(first.path)}, "
                 f"{clip.step_ms} ms in {os.path.basename(clip.path)})"
             )
+    sparse = [bool(clip.ranges) for clip in clips]
+    if any(sparse) and not all(sparse):
+        raise FseqError("the sequences cannot be mixed: some use sparse channel ranges and some do not")
+    for clip in clips:
+        if clip.ranges != first.ranges or (clip.ranges and clip.header_channels != first.header_channels):
+            raise FseqError(
+                "the sequences use different channel ranges "
+                f"({os.path.basename(first.path)} and {os.path.basename(clip.path)})")
     return [clip.lit_range() for clip in clips]
 
 
@@ -187,7 +305,7 @@ def estimate_bytes(items):
         _open_all(items, clips)
         channels = max(clip.channels for clip in clips)
         frames = sum(clip.frames * int(loops) for clip, (_, loops) in zip(clips, items))
-        return HEADER_LENGTH + channels * frames
+        return HEADER_LENGTH + 6 * len(clips[0].ranges) + channels * frames
     finally:
         for clip in clips:
             clip.close()
@@ -226,6 +344,7 @@ def build(items, out_path, fade_ms=2000, wrap=False):
     try:
         spans = _open_all(items, clips)
         step_ms = clips[0].step_ms
+        first_ranges = clips[0].ranges
         channels = max(clip.channels for clip in clips)
         totals = [count * int(loops) for (_, count), (_, loops) in zip(spans, items)]
         count = len(clips)
@@ -240,7 +359,8 @@ def build(items, out_path, fade_ms=2000, wrap=False):
         result_fades = []
         written = 0
         with open(partial, "wb") as out:
-            out.write(_header(channels, out_frames, step_ms))
+            out.write(_header(max(clip.header_channels for clip in clips) if first_ranges else channels,
+                              out_frames, step_ms, first_ranges))
 
             def dissolve(src, dst, length):
                 nonlocal written

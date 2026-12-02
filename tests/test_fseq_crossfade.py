@@ -2,6 +2,7 @@
 import os
 import random
 import struct
+import zlib
 
 import pytest
 
@@ -189,8 +190,7 @@ def test_header_matches_what_tape_deck_writes(tmp_path, clips):
 
 
 @pytest.mark.parametrize("kwargs,message", [
-    ({"flags20": 1}, "compressed sequences are not supported"),
-    ({"sparse": 1}, "sparse sequences are not supported"),
+    ({"flags20": 3}, "compression is not supported"),
     ({"major": 1}, "only FSEQ version 2"),
 ])
 def test_unsupported_formats_are_refused_by_name(tmp_path, clips, kwargs, message):
@@ -279,3 +279,140 @@ def test_length_comes_from_the_header_of_any_v2_file(tmp_path, clips):
     junk.write_bytes(b"x" * 64)
     assert xf.length_seconds(str(junk)) is None
     assert xf.length_seconds(str(tmp_path / "missing.fseq")) is None
+
+
+# ── xLights-style files: compressed in blocks, sometimes sparse ──────────────
+
+def ramp(count, channels=4):
+    """Frames that all differ, so a wrong block or offset shows up."""
+    return [bytes([1 + (i * 7 + c) % 250 for c in range(channels)]) for i in range(count)]
+
+
+def build_frames(tmp_path, paths, name="out.fseq", **kw):
+    out = str(tmp_path / name)
+    xf.build([(p, 1) for p in paths], out, fade_ms=250, **kw)
+    return read_fseq(out)
+
+
+@pytest.mark.parametrize("compression", ["zlib", "zstd"])
+def test_compressed_sources_build_the_same_file_as_uncompressed(tmp_path, monkeypatch, compression):
+    monkeypatch.setattr(xf, "_zstd_decompress", zlib.decompress)     # the test's "zstd" blocks are zlib
+    a, b = ramp(60), ramp(50, 4)[::-1]
+    plain = [write_fseq(tmp_path / "pa.fseq", a), write_fseq(tmp_path / "pb.fseq", b)]
+    packed = [write_fseq(tmp_path / "xa.fseq", a, compression=compression, block_frames=7,
+                         var_header=b"mf\0\0some media name\0"),
+              write_fseq(tmp_path / "xb.fseq", b, compression=compression, block_frames=7)]
+    for wrap in (False, True):
+        assert build_frames(tmp_path, plain, "p.fseq", wrap=wrap)[1] == \
+            build_frames(tmp_path, packed, "x.fseq", wrap=wrap)[1]
+
+
+def test_real_zstd_blocks(tmp_path):
+    zstandard = pytest.importorskip("zstandard")
+    frames = ramp(40)
+    path = write_fseq(tmp_path / "z.fseq", frames, compression="zstd", block_frames=9,
+                      compress=zstandard.ZstdCompressor().compress)
+    clip = xf.Sequence(path)
+    try:
+        assert [clip.frame(i) for i in (0, 8, 9, 39, 17)] == [frames[i] for i in (0, 8, 9, 39, 17)]
+    finally:
+        clip.close()
+
+
+def test_zstd_falls_back_to_the_command_line_tool(tmp_path, monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "zstandard", None)           # make the imports fail
+    monkeypatch.setitem(sys.modules, "compression", None)
+    monkeypatch.setattr(xf.shutil, "which", lambda _n: "/usr/bin/zstd")
+    calls = []
+
+    def fake_run(cmd, input=None, capture_output=None):
+        calls.append(cmd)
+        return type("R", (), {"returncode": 0, "stdout": zlib.decompress(input)})()
+    monkeypatch.setattr(xf.subprocess, "run", fake_run)
+    frames = ramp(12)
+    path = write_fseq(tmp_path / "z.fseq", frames, compression="zstd", block_frames=5)
+    clip = xf.Sequence(path)
+    assert clip.frame(11) == frames[11] and calls and calls[0][:2] == ["/usr/bin/zstd", "-d"]
+    clip.close()
+
+
+def test_zstd_without_any_decoder_is_refused_clearly(tmp_path, monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "zstandard", None)
+    monkeypatch.setitem(sys.modules, "compression", None)
+    monkeypatch.setattr(xf.shutil, "which", lambda _n: None)
+    path = write_fseq(tmp_path / "z.fseq", ramp(12), compression="zstd")
+    with pytest.raises(xf.FseqError, match="zstd tool"):
+        xf.check([(path, 1)])
+
+
+def test_a_file_with_hundreds_of_blocks(tmp_path):
+    frames = ramp(300, 2)
+    path = write_fseq(tmp_path / "many.fseq", frames, compression="zlib", block_frames=1)
+    assert os.path.getsize(path) > 0
+    clip = xf.Sequence(path)
+    try:
+        assert clip.frame(299) == frames[299] and clip.frame(256) == frames[256] and clip.frame(0) == frames[0]
+    finally:
+        clip.close()
+
+
+def test_a_block_that_does_not_match_the_header_is_refused(tmp_path):
+    path = write_fseq(tmp_path / "bad.fseq", ramp(12), compression="zlib", block_frames=4)
+    raw = bytearray(open(path, "rb").read())
+    raw[22 - 8 + 0:22 - 8 + 0] = b""                               # no-op: keep layout
+    struct.pack_into("<I", raw, 14, 11)                            # header claims 11 frames, blocks hold 12
+    open(path, "wb").write(bytes(raw))
+    with pytest.raises(xf.FseqError, match="bad.fseq: .*(does not match|not valid)"):
+        xf.check([(path, 1)])
+
+
+def test_a_truncated_compressed_file_is_refused(tmp_path):
+    path = write_fseq(tmp_path / "cut.fseq", ramp(40), compression="zlib", block_frames=4)
+    data = open(path, "rb").read()
+    open(path, "wb").write(data[:-20])
+    with pytest.raises(xf.FseqError, match="cut.fseq: the file is shorter"):
+        xf.check([(path, 1)])
+
+
+def test_an_empty_block_reads_as_darkness(tmp_path):
+    path = write_fseq(tmp_path / "gap.fseq", ramp(8), compression="zlib", block_frames=4)
+    raw = bytearray(open(path, "rb").read())
+    first_block_size = struct.unpack_from("<I", raw, 32 + 4)[0]
+    struct.pack_into("<I", raw, 32 + 4, 0)                         # second block's... first block size -> 0
+    del raw[32 + 16: 32 + 16 + first_block_size]                   # and drop its bytes
+    open(path, "wb").write(bytes(raw))
+    clip = xf.Sequence(path)
+    try:
+        assert clip.frame(0) == bytes(4) and clip.frame(3) == bytes(4)
+        assert clip.frame(4) != bytes(4)
+    finally:
+        clip.close()
+
+
+RANGES = [(0, 3), (10, 2)]          # 5 stored channels, spread over 12
+
+
+def test_sparse_sources_stay_sparse(tmp_path):
+    a, b = ramp(40, 5), ramp(40, 5)[::-1]
+    srcs = [write_fseq(tmp_path / "sa.fseq", a, compression="zlib", ranges=RANGES),
+            write_fseq(tmp_path / "sb.fseq", b, ranges=RANGES)]
+    frames, data = build_frames(tmp_path, srcs, wrap=True)
+    assert struct.unpack_from("<I", data, 10)[0] == 12                 # the full channel span, as the sources say
+    assert data[22] == 2 and struct.unpack_from("<H", data, 4)[0] == 32 + 12
+    assert data[32:44] == b"".join(s.to_bytes(3, "little") + c.to_bytes(3, "little") for s, c in RANGES)
+    assert all(len(f) == 5 for f in frames)
+    plain = [write_fseq(tmp_path / "pa.fseq", a), write_fseq(tmp_path / "pb.fseq", b)]
+    assert frames == build_frames(tmp_path, plain, "p.fseq", wrap=True)[0]
+    assert xf.estimate_bytes([(srcs[0], 1), (srcs[1], 1)]) == 32 + 12 + 5 * 80
+
+
+def test_sparse_files_with_different_ranges_or_mixed_with_plain_are_refused(tmp_path):
+    a = write_fseq(tmp_path / "a.fseq", ramp(20, 5), ranges=RANGES)
+    other = write_fseq(tmp_path / "b.fseq", ramp(20, 5), ranges=[(0, 3), (20, 2)])
+    plain = write_fseq(tmp_path / "c.fseq", ramp(20, 5))
+    with pytest.raises(xf.FseqError, match="different channel ranges"):
+        xf.check([(a, 1), (other, 1)])
+    with pytest.raises(xf.FseqError, match="cannot be mixed"):
+        xf.check([(a, 1), (plain, 1)])
