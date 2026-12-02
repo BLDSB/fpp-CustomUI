@@ -14,7 +14,7 @@ from random import shuffle
 import requests
 from flask import Blueprint, current_app, jsonify, render_template, request
 
-from app import db
+from app import crossfade_playlists, db
 from app.auth_utils import login_required
 from app.fpp_api import fpp_url, playlist_url
 from app.fpp_playlist import (
@@ -47,8 +47,19 @@ def _playlist_entries(cp):
     it shuffles entries individually, which would scatter those pauses across
     the show.  The trade-off is that the order is fixed once written, so
     _write_custom_playlist is called again on every play to reshuffle.
+
+    A sequence item plays ``loops`` times, written as that many entries.  With
+    Crossfade ticked the whole list is instead one pre-built file (see
+    app/crossfade_playlists.py) when it is ready.
     """
     items = sorted(cp.items, key=lambda i: i.position)
+
+    # A crossfade playlist plays one pre-built file.  Until that file exists (or
+    # if it cannot be made) fall through to the plain cuts below.
+    built = crossfade_playlists.ensure(cp)
+    if built:
+        return [sequence_entry(built)]
+
     if cp.random:
         shuffle(items)
 
@@ -65,7 +76,7 @@ def _playlist_entries(cp):
             entries.extend(effect_entries(item.ref_id, hold, clear=True))
         elif item.item_type == "sequence":
             if item.ref_name:
-                entries.append(sequence_entry(item.ref_name))
+                entries.extend(sequence_entry(item.ref_name) for _ in range(max(1, int(item.loops or 1))))
         elif item.item_type == "pause":
             entries.append(pause_item(hold))
     return entries
@@ -89,6 +100,7 @@ def _write_custom_playlist(cp):
 
 
 def _delete_custom_playlist(cp):
+    crossfade_playlists.discard(cp.id)
     try:
         requests.delete(playlist_url(cp.name), timeout=5)
     except requests.RequestException:
@@ -154,6 +166,14 @@ def _parse_items(raw):
             return None, "Duration must be a number"
         duration = max(1, min(duration, 86400))
 
+        loops = 1
+        if item_type == "sequence":
+            try:
+                loops = int(entry.get("loops") or 1)
+            except (TypeError, ValueError):
+                return None, "Loops must be a number"
+            loops = max(1, min(loops, crossfade_playlists.MAX_LOOPS))
+
         ref_id, ref_name = None, None
         if item_type in ("scene", "effect"):
             try:
@@ -174,9 +194,32 @@ def _parse_items(raw):
 
         items.append(CustomPlaylistItem(
             position=pos, item_type=item_type, ref_id=ref_id,
-            ref_name=ref_name, duration=duration,
+            ref_name=ref_name, duration=duration, loops=loops,
         ))
     return items, None
+
+
+def _parse_crossfade(data, items):
+    """Validate the crossfade settings.  Returns (crossfade, seconds, error)."""
+    crossfade = bool(data.get("crossfade", False))
+    try:
+        seconds = int(data.get("fade_seconds") or crossfade_playlists.DEFAULT_FADE)
+    except (TypeError, ValueError):
+        return False, crossfade_playlists.DEFAULT_FADE, "Fade length must be a number of seconds"
+    seconds = max(crossfade_playlists.MIN_FADE, min(seconds, crossfade_playlists.MAX_FADE))
+    if crossfade:
+        if any(i.item_type != "sequence" for i in items):
+            return False, seconds, "Crossfade works only when every item is a sequence"
+        if data.get("random"):
+            return False, seconds, "Crossfade cannot be combined with Randomize"
+    return crossfade, seconds, None
+
+
+def _as_json(cp, lookups=None):
+    """The playlist as the builder page wants it: its rows plus how the crossfade is doing."""
+    body = cp.to_dict(lookups)
+    body["crossfade_status"] = crossfade_playlists.status(cp)
+    return body
 
 
 @custom_playlists_bp.get("/playlists")
@@ -201,7 +244,7 @@ def list_custom_playlists():
         rows = db.session.query(CustomPlaylist.id, CustomPlaylist.name)             .order_by(CustomPlaylist.name).limit(limit).offset(offset).all()
         return jsonify([{"id": pid, "name": name} for pid, name in rows])
     lookups = ref_name_lookups()
-    return jsonify([p.to_dict(lookups) for p in query.all()])
+    return jsonify([_as_json(p, lookups) for p in query.all()])
 
 
 @custom_playlists_bp.post("/api/custom-playlists")
@@ -217,18 +260,23 @@ def create_custom_playlist():
     items, error = _parse_items(data.get("items"))
     if error:
         return jsonify({"error": error}), 400
+    crossfade, fade_seconds, error = _parse_crossfade(data, items)
+    if error:
+        return jsonify({"error": error}), 400
 
     cp = CustomPlaylist(
         name=name,
         repeat=bool(data.get("repeat", True)),
         random=bool(data.get("random", False)),
+        crossfade=crossfade,
+        fade_seconds=fade_seconds,
     )
     cp.items = items
     db.session.add(cp)
     db.session.commit()
 
     _write_custom_playlist(cp)
-    return jsonify(cp.to_dict()), 201
+    return jsonify(_as_json(cp)), 201
 
 
 @custom_playlists_bp.put("/api/custom-playlists/<int:playlist_id>")
@@ -248,11 +296,16 @@ def update_custom_playlist(playlist_id):
     items, error = _parse_items(data.get("items"))
     if error:
         return jsonify({"error": error}), 400
+    crossfade, fade_seconds, error = _parse_crossfade(data, items)
+    if error:
+        return jsonify({"error": error}), 400
 
     old_name = cp.name
     cp.name = name
     cp.repeat = bool(data.get("repeat", True))
     cp.random = bool(data.get("random", False))
+    cp.crossfade = crossfade
+    cp.fade_seconds = fade_seconds
     cp.items = items  # cascade delete-orphan drops the previous rows
     db.session.commit()
 
@@ -264,7 +317,7 @@ def update_custom_playlist(playlist_id):
             pass
 
     _write_custom_playlist(cp)
-    return jsonify(cp.to_dict())
+    return jsonify(_as_json(cp))
 
 
 @custom_playlists_bp.delete("/api/custom-playlists/<int:playlist_id>")

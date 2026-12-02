@@ -1091,10 +1091,17 @@ def _restore_custom_playlists(data):
         name = str(c.get("name") or "").strip()[:64]
         if not name or "/" in name or "\\" in name or ".." in name:
             continue
+        # Backups from before crossfade have neither field, so they restore as off.
+        try:
+            fade_seconds = max(1, min(int(c.get("fade_seconds") or 2), 10))
+        except (TypeError, ValueError):
+            fade_seconds = 2
         new_cp = CustomPlaylist(
             name=name,
             repeat=bool(c.get("repeat", True)),
             random=bool(c.get("random", False)),
+            crossfade=bool(c.get("crossfade", False)),
+            fade_seconds=fade_seconds,
         )
         restored_items = []
 
@@ -1108,6 +1115,11 @@ def _restore_custom_playlists(data):
                 duration = max(1, min(int(raw.get("duration") or 30), 86400))
             except (TypeError, ValueError):
                 duration = 30
+
+            try:
+                loops = max(1, min(int(raw.get("loops") or 1), 999)) if item_type == "sequence" else 1
+            except (TypeError, ValueError):
+                loops = 1
 
             ref_id, ref_name = None, None
             if item_type in ("scene", "effect"):
@@ -1126,7 +1138,7 @@ def _restore_custom_playlists(data):
 
             restored_items.append(CustomPlaylistItem(
                 position=pos, item_type=item_type,
-                ref_id=ref_id, ref_name=ref_name, duration=duration,
+                ref_id=ref_id, ref_name=ref_name, duration=duration, loops=loops,
             ))
 
         # Assign through the relationship so _write_custom_playlist sees the

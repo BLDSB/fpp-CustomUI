@@ -1,3 +1,4 @@
+import os
 import threading
 import time
 from urllib.parse import quote
@@ -6,6 +7,7 @@ import requests
 from flask import Blueprint, current_app, jsonify, request
 
 from app.auth_utils import login_required
+from app import crossfade_playlists, fseq_crossfade
 from app.fpp_api import fpp_url
 
 # Shared so the overlay reset lives in one place. It never stops playback —
@@ -169,8 +171,10 @@ def play_playlist(name):
     # used — see _playlist_entries in app/routes/custom_playlists.py.
     from app.models import CustomPlaylist
     from app.routes.custom_playlists import _write_custom_playlist
+    # A crossfade playlist is checked here too: a sequence re-uploaded since it
+    # was built means the old file must not be played.
     cp = CustomPlaylist.query.filter_by(name=name).first()
-    if cp is not None and cp.random:
+    if cp is not None and (cp.random or cp.crossfade):
         _write_custom_playlist(cp)
 
     # Regular playlist: stop current, clear overlays, then start via FPP.
@@ -228,11 +232,33 @@ def list_sequences():
         resp.raise_for_status()
         data = resp.json()
         sequences = data if isinstance(data, list) else []
-        sequences = [s for s in sequences if isinstance(s, str)]
+        sequences = [s for s in sequences
+                     if isinstance(s, str) and not crossfade_playlists.is_generated(s)]
         return jsonify({"sequences": sorted(sequences)})
     except requests.RequestException as exc:
         current_app.logger.error("FPP list sequences error: %s", exc)
         return jsonify({"error": "Could not reach the controller"}), 502
+
+
+@playlists_bp.get("/api/sequences/lengths")
+@login_required
+def sequence_lengths():
+    """Play time in seconds of each of the user's sequences, read from their file
+    headers, so the playlist builder can say how long a number of loops runs.
+    Empty when the media directory is not readable from here."""
+    root = crossfade_playlists.sequences_dir()
+    lengths = {}
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return jsonify({"lengths": {}})
+    for name in names:
+        if not name.lower().endswith(".fseq") or crossfade_playlists.is_generated(name):
+            continue
+        seconds = fseq_crossfade.length_seconds(os.path.join(root, name))
+        if seconds is not None:
+            lengths[name] = round(seconds, 2)
+    return jsonify({"lengths": lengths})
 
 
 @playlists_bp.post("/api/sequences/<name>/play")
