@@ -233,7 +233,7 @@ def list_sequences():
         data = resp.json()
         sequences = data if isinstance(data, list) else []
         sequences = [s for s in sequences
-                     if isinstance(s, str)]
+                     if isinstance(s, str) and not crossfade_playlists.is_generated(s)]
         return jsonify({"sequences": sorted(sequences)})
     except requests.RequestException as exc:
         current_app.logger.error("FPP list sequences error: %s", exc)

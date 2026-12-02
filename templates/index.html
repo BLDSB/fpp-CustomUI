@@ -896,7 +896,9 @@
             if (displayName) {
                 // FPP is playing a real playlist/sequence — it takes precedence.
                 activeOverlay = null;
-                const pos = (!isTempSeq && s.current_playlist?.position !== undefined)
+                // A crossfaded playlist is one built file, so "entry 1" says nothing.
+                const isBuilt = rawSeq.startsWith('Crossfade ');
+                const pos = (!isTempSeq && !isBuilt && s.current_playlist?.position !== undefined)
                     ? ` — entry ${s.current_playlist.position + 1}`
                     : '';
                 statusText.innerHTML = `<span class="label">Status:</span> <span class="playing">Playing</span> <strong>${escHtml(displayName)}</strong>${pos}`;
