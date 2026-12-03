@@ -128,6 +128,9 @@ class Sequence:
                 raise FseqError(f"{name}: the file is shorter than its header says")
             self._starts = None
             return
+        # xLights pads the index with unused (0, 0) entries after the real blocks.
+        while len(entries) > 1 and entries[-1] == (0, 0):
+            entries.pop()
         if not entries or entries[0][0] != 0:
             raise FseqError(f"{name}: the file header is not valid")
         # (first frame, frame count, file position, stored size) for each block.

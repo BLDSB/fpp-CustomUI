@@ -4,7 +4,7 @@ import zlib
 
 
 def write_fseq(path, frames, step_ms=25, flags20=0, sparse=0, major=2, compression=None,
-               block_frames=4, compress=None, ranges=(), header_channels=None, var_header=b""):
+               block_frames=4, compress=None, ranges=(), header_channels=None, var_header=b"", pad_index=0):
     """A minimal FSEQ V2 file.
 
     By default it is laid out like FSEQ Tape Deck writes them.  ``compression``
@@ -35,7 +35,7 @@ def write_fseq(path, frames, step_ms=25, flags20=0, sparse=0, major=2, compressi
         elif compression == "zstd":
             raw = (compress or zlib.compress)(raw)
         blocks.append((first, raw))
-    count = len(blocks) if compression else 0
+    count = (len(blocks) + pad_index) if compression else 0     # xLights pads the index with (0, 0) entries
     kind = {None: 0, "zstd": 1, "zlib": 2}[compression]
     offset = 32 + 8 * count + 6 * len(ranges) + len(var_header)
     head = bytearray(struct.pack("<4sHBBHIIBBHHBBHI", b"PSEQ", offset, 0, major, 32, channels, len(frames),
@@ -47,6 +47,8 @@ def write_fseq(path, frames, step_ms=25, flags20=0, sparse=0, major=2, compressi
         fh.write(bytes(head))
         for first, raw in blocks if compression else []:
             fh.write(struct.pack("<II", first, len(raw)))
+        for _ in range(pad_index if compression else 0):
+            fh.write(struct.pack("<II", 0, 0))
         for start, n in ranges:
             fh.write(start.to_bytes(3, "little") + n.to_bytes(3, "little"))
         fh.write(var_header)

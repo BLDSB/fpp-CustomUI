@@ -416,3 +416,15 @@ def test_sparse_files_with_different_ranges_or_mixed_with_plain_are_refused(tmp_
         xf.check([(a, 1), (other, 1)])
     with pytest.raises(xf.FseqError, match="cannot be mixed"):
         xf.check([(a, 1), (plain, 1)])
+
+
+def test_an_index_padded_with_empty_entries_is_read(tmp_path):
+    """xLights ends the block index with unused (0, 0) entries; real files have them."""
+    frames = ramp(50)
+    path = write_fseq(tmp_path / "padded.fseq", frames, compression="zlib", block_frames=11,
+                      ranges=[(0, 4)], pad_index=1)
+    clip = xf.Sequence(path)
+    try:
+        assert [clip.frame(i) for i in (0, 10, 11, 49)] == [frames[i] for i in (0, 10, 11, 49)]
+    finally:
+        clip.close()
