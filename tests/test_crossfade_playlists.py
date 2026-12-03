@@ -110,7 +110,7 @@ def test_fade_length_is_bounded(client, media):
 
 @pytest.mark.parametrize("kwargs,message", [
     ({"step_ms": 40}, "different frame times"),
-    ({"flags20": 1}, "compressed sequences are not supported"),
+    ({"flags20": 3}, "compression is not supported"),
 ])
 def test_an_unbuildable_playlist_falls_back_to_normal_cuts(client, fpp, media, kwargs, message):
     seq(media, "a.fseq", 200)
@@ -345,3 +345,12 @@ def test_an_older_database_gains_the_new_columns(client):
         for table, column in (("custom_playlists", "crossfade"), ("custom_playlists", "fade_seconds"),
                               ("custom_playlist_items", "loops")):
             assert any(r[1] == column for r in db.session.execute(text(f"PRAGMA table_info({table})")))
+
+
+def test_xlights_style_compressed_sequences_are_crossfaded(client, fpp, media):
+    seq(media, "a.fseq", 200, count=80, compression="zlib", block_frames=16)
+    seq(media, "b.fseq", 100, count=80, compression="zlib", block_frames=16)
+    made = client.post("/api/custom-playlists", json=body(
+        [sequence("a.fseq"), sequence("b.fseq")], crossfade=True, fade_seconds=1)).get_json()
+    assert made["crossfade_status"]["state"] == "ready"
+    assert [e["sequenceName"] for e in entries(fpp)] == ["Crossfade 1 - Show.fseq"]
